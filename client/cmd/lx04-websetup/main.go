@@ -86,6 +86,7 @@ type setupInput struct {
 	AnswerTimeoutSec int                   `json:"answer_timeout_sec"`
 	MCPServers       []mcpInput            `json:"mcp_servers"`
 	Routing          xiaobot.RoutingConfig `json:"routing"`
+	SpeechMaxChars   int                   `json:"speech_max_chars"`
 }
 
 type mcpInput struct {
@@ -211,7 +212,12 @@ func buildConfig(in setupInput, existing *xiaobot.Config) (xiaobot.Config, error
 		return xiaobot.Config{}, err
 	}
 	cfg.MCPServers = servers
+	speechChars, err := normalizeSpeechChars(in.SpeechMaxChars)
+	if err != nil {
+		return xiaobot.Config{}, err
+	}
 	cfg.AnswerTimeoutSec = timeout
+	cfg.SpeechMaxChars = speechChars
 	cfg.Routing = routing
 	cfg.Normalize()
 	return cfg, nil
@@ -445,6 +451,7 @@ type publicConfig struct {
 	AnswerTimeoutSec int                   `json:"answer_timeout_sec"`
 	MCPServers       []publicMCP           `json:"mcp_servers"`
 	Routing          xiaobot.RoutingConfig `json:"routing"`
+	SpeechMaxChars   int                   `json:"speech_max_chars"`
 }
 
 func loadDeviceMatch() deviceMatch {
@@ -488,6 +495,7 @@ func buildPublicConfig(cfg *xiaobot.Config, dm deviceMatch, dns string) publicCo
 	out.ThinkingMode = cfg.ThinkingMode
 	out.AnswerTimeoutSec = cfg.AnswerTimeoutSec
 	out.MCPServers = maskMCP(cfg.MCPServers)
+	out.SpeechMaxChars = cfg.SpeechMaxChars
 	out.Routing = cfg.Routing
 	if out.Routing.Mode == "" {
 		out.Routing.Mode = "auto"
@@ -513,6 +521,16 @@ func normalizeAnswerTimeout(v int) (int, error) {
 	}
 	if v < 10 || v > 120 {
 		return 0, fmt.Errorf("回答超时必须在 10–120 秒之间")
+	}
+	return v, nil
+}
+
+func normalizeSpeechChars(v int) (int, error) {
+	if v == 0 {
+		return 240, nil
+	}
+	if v < 20 || v > 2000 {
+		return 0, fmt.Errorf("朗读字数上限必须在 20–2000 之间")
 	}
 	return v, nil
 }
@@ -660,6 +678,7 @@ type runtimeInput struct {
 	AnswerTimeoutSec int                   `json:"answer_timeout_sec"`
 	MCPServers       []mcpInput            `json:"mcp_servers"`
 	Routing          xiaobot.RoutingConfig `json:"routing"`
+	SpeechMaxChars   int                   `json:"speech_max_chars"`
 }
 
 func applyRuntime(cfg *xiaobot.Config, in runtimeInput) (xiaobot.Config, error) {
@@ -688,7 +707,12 @@ func applyRuntime(cfg *xiaobot.Config, in runtimeInput) (xiaobot.Config, error) 
 		return xiaobot.Config{}, err
 	}
 	out.MCPServers = servers
+	speechChars, err := normalizeSpeechChars(in.SpeechMaxChars)
+	if err != nil {
+		return xiaobot.Config{}, err
+	}
 	out.AnswerTimeoutSec = answerTimeout
+	out.SpeechMaxChars = speechChars
 	out.Routing = routing
 	out.Normalize()
 	return out, nil

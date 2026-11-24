@@ -375,3 +375,19 @@ func TestValidateRouting(t *testing.T) {
 		t.Fatalf("auto should clear mode: %+v %v", auto, err)
 	}
 }
+
+func TestNormalizeSpeechChars(t *testing.T) {
+	if v, err := normalizeSpeechChars(0); err != nil || v != 240 {
+		t.Fatalf("default = %d %v", v, err)
+	}
+	if _, err := normalizeSpeechChars(10); err == nil {
+		t.Fatal("too small accepted")
+	}
+	if _, err := normalizeSpeechChars(2001); err == nil {
+		t.Fatal("too large accepted")
+	}
+	cfg, err := buildConfig(setupInput{Account: "a", Password: "p", SpeechMaxChars: 120}, nil)
+	if err != nil || cfg.SpeechMaxChars != 120 {
+		t.Fatalf("buildConfig lost limit: %+v %v", cfg, err)
+	}
+}

@@ -86,7 +86,7 @@ var (
 type Routing struct {
 	Mode          string   // "" / "auto", "agent", "native"
 	ExtraNative   []string // always native
-	ExtraAgent []string // always the agent, checked before every native rule
+	ExtraAgent    []string // always the agent, checked before every native rule
 	DisableNative []string // built-in keywords to ignore
 }
 
@@ -177,11 +177,30 @@ func NativeRequest(query string) bool {
 	return Routing{}.Native(query)
 }
 
-func SpeechText(s string) string {
+// DefaultMaxSpeechRunes is used when config does not override the limit.
+const DefaultMaxSpeechRunes = 1000
+
+// SpeechText applies the default limit; see SpeechTextLimit.
+func SpeechText(s string) string { return SpeechTextLimit(s, DefaultMaxSpeechRunes) }
+
+// SpeechTextLimit flattens Markdown and caps the spoken length. Anything longer
+// is cut at the last sentence end inside the limit, so playback never stops in
+// the middle of a word.
+func SpeechTextLimit(s string, limit int) string {
 	s = strings.NewReplacer("**", "", "#", "", "`", "", "\n", " ").Replace(strings.TrimSpace(s))
-	r := []rune(s)
-	if len(r) > 240 {
-		s = string(r[:239]) + "。"
+	if limit <= 0 {
+		limit = DefaultMaxSpeechRunes
 	}
-	return s
+	r := []rune(s)
+	if len(r) <= limit {
+		return s
+	}
+	window := r[:limit]
+	for i := len(window) - 1; i > 0; i-- {
+		switch window[i] {
+		case '。', '！', '？', '!', '?', '；', ';':
+			return string(window[:i+1])
+		}
+	}
+	return string(window)
 }

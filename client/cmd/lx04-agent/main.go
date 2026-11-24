@@ -116,7 +116,7 @@ func (a *agent) onQuery(query string) {
 func (a *agent) answer(ctx context.Context, generation int, query, key string, history []voiceanswer.Turn) {
 	started := time.Now()
 	response, err := a.answerer.Answer(ctx, query, history)
-	text := devicevoice.SpeechText(response.Text)
+	text := devicevoice.SpeechTextLimit(response.Text, a.config.SpeechMaxChars)
 	if len(response.Searches) > 0 {
 		data, _ := json.MarshalIndent(struct {
 			Question string                     `json:"question"`

@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package devicevoice
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestAutomaticRouting(t *testing.T) {
 	for _, q := range []string{"今天天气怎么样", "请问明天天气怎么样", "明天穿什么衣服", "今天需要带伞吗", "周末适合晒被子吗", "明天可以穿短袖吗", "要带伞吗", "把卧室灯打开", "帮我关闭空调", "空调开着吗", "播放周杰伦的晴天", "设置明天七点的闹钟", "音量小一点", "现在几点", "停止播放"} {
@@ -63,5 +66,30 @@ func TestRoutingDisableNativeKeyword(t *testing.T) {
 	}
 	if (Routing{DisableNative: []string{"打开"}}).Native("打开客厅灯") {
 		t.Fatal("disabled keyword still routes native")
+	}
+}
+
+func TestSpeechTextKeepsShortAnswers(t *testing.T) {
+	in := "短回答。"
+	if got := SpeechText(in); got != in {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestSpeechTextCutsAtSentenceBoundary(t *testing.T) {
+	long := strings.Repeat("这是一句测试。", 200) // 1400 runes
+	got := SpeechText(long)
+	if n := len([]rune(got)); n > 1000 || n < 900 {
+		t.Fatalf("length %d out of range", n)
+	}
+	if !strings.HasSuffix(got, "。") {
+		t.Fatalf("not cut at a sentence: %q", got[len(got)-6:])
+	}
+}
+
+func TestSpeechTextCapsUnpunctuatedText(t *testing.T) {
+	got := SpeechText(strings.Repeat("字", 1500))
+	if n := len([]rune(got)); n != 1000 {
+		t.Fatalf("length = %d", n)
 	}
 }

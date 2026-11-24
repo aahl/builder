@@ -37,6 +37,10 @@ type Config struct {
 	MCPServers       []MCPServer   `json:"mcp_servers,omitempty" toml:"mcp_servers,omitempty"` // Streamable HTTP MCP endpoints
 	Routing          RoutingConfig `json:"routing,omitempty" toml:"routing,omitempty"`         // native vs DeepSeek split
 
+	// SpeechMaxChars caps what is handed to the device TTS. MICO rejects long
+	// utterances outright, so the limit stays conservative and configurable.
+	SpeechMaxChars int `json:"speech_max_chars,omitempty" toml:"speech_max_chars,omitempty"`
+
 	Keywords             []string `json:"keyword" toml:"keyword"`                             //自定义请求词列表	["请问"]
 	ChangePromptKeywords []string `json:"change_prompt_keyword" toml:"change_prompt_keyword"` //更改提示词触发列表	["更改提示词"]
 	Thinkingwords        []string `json:"thinking" toml:"thinking"`                           //小爱思考说词
@@ -136,7 +140,7 @@ func (c *Config) PostInit() error {
 type RoutingConfig struct {
 	Mode          string   `json:"mode,omitempty" toml:"mode,omitempty"` // auto|agent|native
 	ExtraNative   []string `json:"extra_native,omitempty" toml:"extra_native,omitempty"`
-	ExtraAgent []string `json:"extra_agent,omitempty" toml:"extra_agent,omitempty"`
+	ExtraAgent    []string `json:"extra_agent,omitempty" toml:"extra_agent,omitempty"`
 	DisableNative []string `json:"disable_native,omitempty" toml:"disable_native,omitempty"`
 }
 
@@ -172,6 +176,15 @@ func (c *Config) Normalize() {
 	case "off", "low", "high", "max":
 	default:
 		c.ThinkingMode = "off"
+	}
+	if c.SpeechMaxChars == 0 {
+		c.SpeechMaxChars = 240
+	}
+	if c.SpeechMaxChars < 20 {
+		c.SpeechMaxChars = 20
+	}
+	if c.SpeechMaxChars > 2000 {
+		c.SpeechMaxChars = 2000
 	}
 	if c.AnswerTimeoutSec == 0 {
 		c.AnswerTimeoutSec = 30

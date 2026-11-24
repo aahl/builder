@@ -105,6 +105,9 @@
     <label>回答超时 <span class="hint">10–120 秒，接 MCP 工具时建议 30 以上</span></label>
     <input type="number" id="answer_timeout_sec" min="10" max="120" value="30">
 
+    <label>朗读字数上限 <span class="hint">20–2000；MICO 对单条过长的文本会直接拒播</span></label>
+    <input type="number" id="speech_max_chars" min="20" max="2000" value="240">
+
     <label>MCP 服务器 <span class="hint">JSON 数组；请求头值显示为 *** 表示保持原值</span></label>
     <textarea id="mcp_servers" rows="6" spellcheck="false" placeholder='[{"name":"home","url":"https://example.com/mcp","headers":{"Authorization":"Bearer ..."},"timeout_sec":8}]'></textarea>
 
@@ -191,6 +194,8 @@ function runtimeBody() {
   body.answer_timeout_sec = parseInt($('answer_timeout_sec').value, 10) || 30;
   if (body.answer_timeout_sec < 10 || body.answer_timeout_sec > 120) throw new Error('回答超时必须在 10–120 秒之间');
   body.mcp_servers = parseMCP();
+  body.speech_max_chars = parseInt($('speech_max_chars').value, 10) || 240;
+  if (body.speech_max_chars < 20 || body.speech_max_chars > 2000) throw new Error('朗读字数上限必须在 20–2000 之间');
   body.routing = {
     mode: $('routing_mode').value,
     extra_agent: splitList($('routing_extra_agent').value),
@@ -252,6 +257,7 @@ async function loadConfig() {
     if (c.thinking_mode) $('thinking_mode').value = c.thinking_mode;
     if (c.answer_timeout_sec) $('answer_timeout_sec').value = c.answer_timeout_sec;
     $('mcp_servers').value = (c.mcp_servers && c.mcp_servers.length) ? JSON.stringify(c.mcp_servers, null, 2) : '';
+    if (c.speech_max_chars) $('speech_max_chars').value = c.speech_max_chars;
     if (c.routing) {
       if (c.routing.mode) $('routing_mode').value = c.routing.mode;
       $('routing_extra_agent').value = (c.routing.extra_agent || []).join(',');

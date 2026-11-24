@@ -5,6 +5,7 @@ package mcpclient
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,8 +14,8 @@ import (
 )
 
 type rpcCall struct {
-	Method string          `json:"method"`
-	ID     json.RawMessage `json:"id"`
+	Method string `json:"method"`
+	ID     int64  `json:"id"`
 	Params struct {
 		Name string         `json:"name"`
 		Meta map[string]any `json:"_meta"`
@@ -42,8 +43,9 @@ func TestModernEraListAndCall(t *testing.T) {
 		if got := r.Header.Get("MCP-Protocol-Version"); got != protocolVersion {
 			t.Errorf("protocol header = %q", got)
 		}
-		if !strings.Contains(r.Header.Get("Accept"), "application/json") || strings.Contains(r.Header.Get("Accept"), "event-stream") {
-			t.Errorf("accept header = %q", r.Header.Get("Accept"))
+		accept := r.Header.Get("Accept")
+		if !strings.Contains(accept, "application/json") || !strings.Contains(accept, "event-stream") {
+			t.Errorf("accept header = %q", accept)
 		}
 		call := decodeCall(t, r)
 		if r.Header.Get("Mcp-Method") != call.Method {
@@ -129,7 +131,7 @@ func TestLegacyFallbackUsesInitialize(t *testing.T) {
 	}
 }
 
-func TestSSEServerIsRejected(t *testing.T) {
+func TestSSEWithoutResponseIsRejected(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("event: message\ndata: {}\n\n"))
@@ -140,8 +142,8 @@ func TestSSEServerIsRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.ListTools(context.Background()); err == nil || !strings.Contains(err.Error(), "SSE") {
-		t.Fatalf("expected SSE error, got %v", err)
+	if _, err := c.ListTools(context.Background()); err == nil {
+		t.Fatalf("expected error for a stream without a response, got %v", err)
 	}
 }
 
@@ -172,5 +174,65 @@ func TestToolNameIsOpenAISafe(t *testing.T) {
 	}
 	if !strings.HasPrefix(got, "mcp__") {
 		t.Fatalf("missing prefix: %q", got)
+	}
+}
+
+func TestSSEResponseIsParsed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		call := decodeCall(t, r)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if call.Method == "tools/list" {
+			_, _ = w.Write([]byte("event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\n\n"))
+			fmt.Fprintf(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":{\"tools\":[{\"name\":\"ping\"}]}}\n\n", call.ID)
+			return
+		}
+		fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"pong\"}]}}\n\n", call.ID)
+	}))
+	defer srv.Close()
+
+	c, err := New(Server{Name: "sse", URL: srv.URL, Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, err := c.ListTools(context.Background())
+	if err != nil || len(tools) != 1 || tools[0].Name != "ping" {
+		t.Fatalf("tools=%+v err=%v", tools, err)
+	}
+	text, _, err := c.CallTool(context.Background(), "ping", nil)
+	if err != nil || text != "pong" {
+		t.Fatalf("call=%q err=%v", text, err)
+	}
+}
+
+func TestPlainErrorTriggersLegacyFallback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("MCP-Protocol-Version") != "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","error":{"code":-32000,"message":"No valid session ID provided"},"id":null}`))
+			return
+		}
+		call := decodeCall(t, r)
+		switch call.Method {
+		case "initialize":
+			w.Header().Set("Mcp-Session-Id", "s1")
+			writeJSON(t, w, map[string]any{"protocolVersion": legacyVersion})
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			writeJSON(t, w, map[string]any{"tools": []any{}})
+		}
+	}))
+	defer srv.Close()
+
+	c, err := New(Server{Name: "legacy", URL: srv.URL, Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ListTools(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if c.era != "legacy" {
+		t.Fatalf("era = %q", c.era)
 	}
 }

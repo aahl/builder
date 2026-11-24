@@ -9,6 +9,7 @@
 package mcpclient
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -236,8 +237,9 @@ type fallbackMarker struct{ status int }
 func (f *fallbackMarker) Error() string { return fmt.Sprintf("http %d", f.status) }
 
 type rpcFailure struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data"`
 }
 
 func (e *rpcFailure) Error() string {
@@ -287,7 +289,7 @@ func (c *Client) post(ctx context.Context, modern bool, method string, params ma
 		req.Header.Set(k, v)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
 	if modern {
 		req.Header.Set("MCP-Protocol-Version", protocolVersion)
 		req.Header.Set("Mcp-Method", method)
@@ -308,6 +310,15 @@ func (c *Client) post(ctx context.Context, modern bool, method string, params ma
 	if resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusNoContent {
 		return nil, header, nil
 	}
+	mediaType := resp.Header.Get("Content-Type")
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && strings.HasPrefix(mediaType, "text/event-stream") {
+		if isNotification {
+			return nil, header, nil
+		}
+		result, err := readSSEResponse(resp.Body, id)
+		return result, header, err
+	}
+
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
 		return nil, header, err
@@ -316,7 +327,12 @@ func (c *Client) post(ctx context.Context, modern bool, method string, params ma
 	if modern && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed) {
 		var probe rpcEnvelope
 		if json.Unmarshal(data, &probe) == nil && probe.Error != nil {
-			return nil, header, probe.Error
+			// Modern rejection reasons (unsupported version, header mismatch,
+			// missing capability) carry a structured data field. An error without
+			// one is what older session-based servers return, so fall back.
+			if len(probe.Error.Data) > 0 {
+				return nil, header, probe.Error
+			}
 		}
 		return nil, header, &fallbackMarker{status: resp.StatusCode}
 	}
@@ -324,11 +340,7 @@ func (c *Client) post(ctx context.Context, modern bool, method string, params ma
 		return nil, header, fmt.Errorf("mcp http %d: %s", resp.StatusCode, clip(strings.TrimSpace(string(data)), 200))
 	}
 
-	mediaType := resp.Header.Get("Content-Type")
 	if !strings.HasPrefix(mediaType, "application/json") {
-		if strings.HasPrefix(mediaType, "text/event-stream") {
-			return nil, header, errors.New("mcp server requires SSE, which this client does not support")
-		}
 		return nil, header, fmt.Errorf("mcp returned unsupported content type %q", mediaType)
 	}
 
@@ -349,4 +361,56 @@ func ToolName(server, tool string) string {
 		name = name[:64]
 	}
 	return name
+}
+
+// readSSEResponse consumes a request-scoped SSE stream until the JSON-RPC
+// response with the matching id arrives. Notifications and progress events on
+// the same stream are ignored; the connection is closed right after the reply.
+func readSSEResponse(body io.Reader, id int64) (json.RawMessage, error) {
+	reader := bufio.NewReaderSize(body, 64*1024)
+	var data []string
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil && line == "" {
+			return nil, errors.New("mcp stream ended before the response")
+		}
+		line = strings.TrimRight(line, "\r\n")
+		switch {
+		case line == "":
+			if len(data) > 0 {
+				if result, ok := matchSSEData(strings.Join(data, "\n"), id); ok {
+					return result, nil
+				}
+				data = data[:0]
+			}
+		case strings.HasPrefix(line, "data:"):
+			data = append(data, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
+		}
+		if err != nil {
+			if len(data) > 0 {
+				if result, ok := matchSSEData(strings.Join(data, "\n"), id); ok {
+					return result, nil
+				}
+			}
+			return nil, errors.New("mcp stream ended before the response")
+		}
+	}
+}
+
+func matchSSEData(payload string, id int64) (json.RawMessage, bool) {
+	var env struct {
+		ID     *int64          `json:"id"`
+		Result json.RawMessage `json:"result"`
+		Error  *rpcFailure     `json:"error"`
+	}
+	if json.Unmarshal([]byte(payload), &env) != nil {
+		return nil, false
+	}
+	if env.ID == nil || *env.ID != id {
+		return nil, false
+	}
+	if env.Error != nil {
+		return nil, false
+	}
+	return env.Result, true
 }

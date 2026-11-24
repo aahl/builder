@@ -131,6 +131,7 @@
     <label>禁用内置原生关键词 <span class="hint">逗号分隔，仅去掉内置词</span></label>
     <input type="text" id="routing_disable_native" placeholder="打开,关闭,开灯">
 
+    <label class="check"><input type="checkbox" id="wake_after_speech"> 播报结束后自动唤醒（下一句直接说，不用再叫小爱同学）</label>
     <label class="check"><input type="checkbox" id="use_command" checked> 使用 MI command 控制（LX04 建议勾选）</label>
     <label class="check"><input type="checkbox" id="speak" checked> 完成后发送一句测试播报</label>
 
@@ -196,6 +197,7 @@ function runtimeBody() {
   body.mcp_servers = parseMCP();
   body.speech_max_chars = parseInt($('speech_max_chars').value, 10) || 240;
   if (body.speech_max_chars < 20 || body.speech_max_chars > 2000) throw new Error('朗读字数上限必须在 20–2000 之间');
+  body.wake_after_speech = $('wake_after_speech').checked;
   body.routing = {
     mode: $('routing_mode').value,
     extra_agent: splitList($('routing_extra_agent').value),
@@ -257,6 +259,7 @@ async function loadConfig() {
     if (c.thinking_mode) $('thinking_mode').value = c.thinking_mode;
     if (c.answer_timeout_sec) $('answer_timeout_sec').value = c.answer_timeout_sec;
     $('mcp_servers').value = (c.mcp_servers && c.mcp_servers.length) ? JSON.stringify(c.mcp_servers, null, 2) : '';
+    $('wake_after_speech').checked = !!c.wake_after_speech;
     if (c.speech_max_chars) $('speech_max_chars').value = c.speech_max_chars;
     if (c.routing) {
       if (c.routing.mode) $('routing_mode').value = c.routing.mode;

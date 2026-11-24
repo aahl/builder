@@ -7,6 +7,13 @@ import (
 	"testing"
 )
 
+func TestSpeechEndEvent(t *testing.T) {
+	line := `11-24 13:58:22.914 D/MICO.speech( 1028): [AIVS-GlobalThread-core-81] onPlayFinish`
+	if e := ParseEvent(line); e.Kind != "speech_end" {
+		t.Fatalf("got %+v", e)
+	}
+}
+
 func TestAutomaticRouting(t *testing.T) {
 	for _, q := range []string{"今天天气怎么样", "请问明天天气怎么样", "明天穿什么衣服", "今天需要带伞吗", "周末适合晒被子吗", "明天可以穿短袖吗", "要带伞吗", "把卧室灯打开", "帮我关闭空调", "空调开着吗", "播放周杰伦的晴天", "设置明天七点的闹钟", "音量小一点", "现在几点", "停止播放"} {
 		if !NativeRequest(q) {

@@ -86,6 +86,7 @@ type setupInput struct {
 	AnswerTimeoutSec int                   `json:"answer_timeout_sec"`
 	MCPServers       []mcpInput            `json:"mcp_servers"`
 	Routing          xiaobot.RoutingConfig `json:"routing"`
+	WakeAfterSpeech  bool                  `json:"wake_after_speech"`
 	SpeechMaxChars   int                   `json:"speech_max_chars"`
 }
 
@@ -218,6 +219,7 @@ func buildConfig(in setupInput, existing *xiaobot.Config) (xiaobot.Config, error
 	}
 	cfg.AnswerTimeoutSec = timeout
 	cfg.SpeechMaxChars = speechChars
+	cfg.WakeAfterSpeech = in.WakeAfterSpeech
 	cfg.Routing = routing
 	cfg.Normalize()
 	return cfg, nil
@@ -451,6 +453,7 @@ type publicConfig struct {
 	AnswerTimeoutSec int                   `json:"answer_timeout_sec"`
 	MCPServers       []publicMCP           `json:"mcp_servers"`
 	Routing          xiaobot.RoutingConfig `json:"routing"`
+	WakeAfterSpeech  bool                  `json:"wake_after_speech"`
 	SpeechMaxChars   int                   `json:"speech_max_chars"`
 }
 
@@ -495,6 +498,7 @@ func buildPublicConfig(cfg *xiaobot.Config, dm deviceMatch, dns string) publicCo
 	out.ThinkingMode = cfg.ThinkingMode
 	out.AnswerTimeoutSec = cfg.AnswerTimeoutSec
 	out.MCPServers = maskMCP(cfg.MCPServers)
+	out.WakeAfterSpeech = cfg.WakeAfterSpeech
 	out.SpeechMaxChars = cfg.SpeechMaxChars
 	out.Routing = cfg.Routing
 	if out.Routing.Mode == "" {
@@ -678,6 +682,7 @@ type runtimeInput struct {
 	AnswerTimeoutSec int                   `json:"answer_timeout_sec"`
 	MCPServers       []mcpInput            `json:"mcp_servers"`
 	Routing          xiaobot.RoutingConfig `json:"routing"`
+	WakeAfterSpeech  bool                  `json:"wake_after_speech"`
 	SpeechMaxChars   int                   `json:"speech_max_chars"`
 }
 
@@ -713,6 +718,7 @@ func applyRuntime(cfg *xiaobot.Config, in runtimeInput) (xiaobot.Config, error) 
 	}
 	out.AnswerTimeoutSec = answerTimeout
 	out.SpeechMaxChars = speechChars
+	out.WakeAfterSpeech = in.WakeAfterSpeech
 	out.Routing = routing
 	out.Normalize()
 	return out, nil

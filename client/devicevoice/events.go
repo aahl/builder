@@ -11,6 +11,11 @@ import (
 type Event struct{ Kind, Text string }
 
 func ParseEvent(line string) Event {
+	// MICO.speech logs this when the audio it started has actually finished
+	// playing, which is later than the last Speak instruction.
+	if strings.Contains(line, "onPlayFinish") || strings.Contains(line, "onTtsPlayEnd") {
+		return Event{"speech_end", ""}
+	}
 	if i := strings.Index(line, "MSG_ASR_FINAL_RESULT:"); i >= 0 {
 		return Event{"query", strings.TrimSpace(line[i+len("MSG_ASR_FINAL_RESULT:"):])}
 	}

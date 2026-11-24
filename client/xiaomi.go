@@ -287,12 +287,17 @@ func actionId(action string) []int {
 }
 
 func (mt *XiaoMi) WakeUp() {
-	if _, err := mt.miioService.MiotAction(mt.config.MiDID, actionId(mt.hardwareCommand(WakeupIndex)), nil); err == nil {
+	w := mt.hardwareCommand(WakeupIndex)
+	code, err := mt.miioService.MiotAction(mt.config.MiDID, actionId(w), nil)
+	log.Printf("wakeup action %s code=%v err=%v", w, code, err)
+	if err == nil && code == 0 {
 		return
 	}
 
-	w := mt.hardwareCommand(ActionIndex)
-	if _, err := mt.miioService.MiotAction(mt.config.MiDID /*.deviceID*/, actionId(w), []interface{}{WakeupKeyword, 0}); err != nil {
+	w = mt.hardwareCommand(ActionIndex)
+	code, err = mt.miioService.MiotAction(mt.config.MiDID /*.deviceID*/, actionId(w), []interface{}{WakeupKeyword, 0})
+	log.Printf("wakeup fallback %s code=%v err=%v", w, code, err)
+	if err != nil {
 		log.Error("唤醒设备失败: ", err)
 	}
 }

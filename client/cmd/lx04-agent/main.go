@@ -30,19 +30,22 @@ import (
 )
 
 type agent struct {
-	mu         sync.Mutex
-	gate       *devicevoice.AudioGate
-	box        *xiaobot.XiaoMi
-	client     *openai.Client
-	answerer   *voiceanswer.Engine
-	config     *xiaobot.Config
-	conv       *convStore
-	routing    devicevoice.Routing
-	generation int
-	cancel     context.CancelFunc
-	pending    string
-	lastQuery  string
-	lastAt     time.Time
+	mu          sync.Mutex
+	gate        *devicevoice.AudioGate
+	box         *xiaobot.XiaoMi
+	client      *openai.Client
+	answerer    *voiceanswer.Engine
+	config      *xiaobot.Config
+	conv        *convStore
+	routing     devicevoice.Routing
+	generation  int
+	cancel      context.CancelFunc
+	pending     string
+	speakUntil  time.Time
+	spokenAt    time.Time
+	spokenChars int
+	lastQuery   string
+	lastAt      time.Time
 }
 
 // Network errors can include signed login URLs. Keep those URLs out of logs.
@@ -62,11 +65,16 @@ func (a *agent) restore() {
 func (a *agent) onSpeak(text string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.pending != "" && strings.TrimSpace(text) == a.pending {
-		a.pending = ""
-		a.restore()
-		log.Print("agent speech received locally; audio restored")
+	// Match by time window instead of exact text: MICO may normalise or shorten
+	// what it echoes back, and a mismatch used to leave the output muted.
+	if a.speakUntil.IsZero() || time.Now().After(a.speakUntil) {
+		return
 	}
+	a.speakUntil = time.Time{}
+	a.pending = ""
+	received := len([]rune(strings.TrimSpace(text)))
+	a.restore()
+	log.Printf("agent speech received locally chars=%d; audio restored", received)
 }
 func (a *agent) onQuery(query string) {
 	q := strings.TrimSpace(query)
@@ -107,10 +115,11 @@ func (a *agent) onQuery(query string) {
 		<-ctx.Done()
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if a.generation == generation {
-			a.pending = ""
-			a.restore()
+		if a.generation != generation {
+			return
 		}
+		a.pending = ""
+		a.restore()
 	}()
 }
 func (a *agent) answer(ctx context.Context, generation int, query, key string, history []voiceanswer.Turn) {
@@ -147,9 +156,18 @@ func (a *agent) answer(ctx context.Context, generation int, query, key string, h
 		return
 	}
 	a.pending = text
+	a.spokenAt = time.Now()
+	a.spokenChars = len([]rune(text))
+	waitUntilFinish := a.config.WakeAfterSpeech
+	spokenAt := a.spokenAt
+	a.speakUntil = time.Now().Add(20 * time.Second)
 	a.mu.Unlock()
+	if waitUntilFinish {
+		a.armSpeechFallback(spokenAt, len([]rune(text)))
+	}
 	log.Printf("agent answer ready in %s: %s", time.Since(started).Round(time.Millisecond), text)
 	err = a.box.MiTTS(text)
+	a.armSpeakFallback()
 	a.mu.Lock()
 	if a.generation != generation {
 		a.mu.Unlock()
@@ -226,7 +244,7 @@ func main() {
 	routing := devicevoice.Routing{
 		Mode:          cfg.Routing.Mode,
 		ExtraNative:   cfg.Routing.ExtraNative,
-		ExtraAgent: cfg.Routing.ExtraAgent,
+		ExtraAgent:    cfg.Routing.ExtraAgent,
 		DisableNative: cfg.Routing.DisableNative,
 	}
 	a := &agent{gate: gate, box: box, client: client, config: cfg, answerer: answerer, conv: conv, routing: routing}
@@ -243,7 +261,7 @@ func main() {
 		a.mu.Unlock()
 	}()
 	defer a.restore()
-	cmd := exec.CommandContext(ctx, "/system/bin/logcat", "-v", "raw", "-T", time.Now().Format("01-02 15:04:05.000"), "MICO.cap:I", "MICO.speech:I", "*:S")
+	cmd := exec.CommandContext(ctx, "/system/bin/logcat", "-v", "raw", "-T", time.Now().Format("01-02 15:04:05.000"), "MICO.cap:I", "MICO.speech:I", "MICO.ope:I", "*:S")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		log.Fatal("local speech pipe failed")
@@ -262,6 +280,8 @@ func main() {
 			a.onQuery(e.Text)
 		case "speak":
 			a.onSpeak(e.Text)
+		case "speech_end":
+			a.onSpeechEnd()
 		}
 	}
 	if scanner.Err() != nil {
@@ -279,4 +299,89 @@ func routingMode(r devicevoice.Routing) string {
 		return r.Mode
 	}
 	return "auto"
+}
+
+// onSpeechEnd records when the device actually finished playing the answer, so
+// a truncated announcement can be told apart from a slow one.
+func (a *agent) onSpeechEnd() {
+	a.mu.Lock()
+	chars, started := a.spokenChars, a.spokenAt
+	a.mu.Unlock()
+	if chars == 0 || started.IsZero() || time.Since(started) > 3*time.Minute {
+		return
+	}
+	a.mu.Lock()
+	a.spokenAt = time.Time{}
+	a.spokenChars = 0
+	a.mu.Unlock()
+	log.Printf("tts finished chars=%d elapsed=%.1fs", chars, time.Since(started).Seconds())
+	if a.config.WakeAfterSpeech {
+		a.wakeForNextTurn("speech finished")
+	}
+}
+
+// wakeForNextTurn asks the device to enter its listening state right after the
+// answer, so the user can continue without saying the wake word again.
+func (a *agent) wakeForNextTurn(reason string) {
+	a.mu.Lock()
+	generation := a.generation
+	a.mu.Unlock()
+	go func() {
+		a.mu.Lock()
+		stale := a.generation != generation
+		if !stale {
+			a.restore()
+		}
+		a.mu.Unlock()
+		if stale {
+			// A new question arrived while the wake ran; the device is already
+			// engaged and must not be woken again mid-sentence.
+			return
+		}
+		a.box.WakeUp()
+		log.Printf("wake triggered after %s", reason)
+	}()
+}
+
+// armSpeechFallback restores the microphone if MICO never reports playback end,
+// so a missed log line cannot leave the speaker deaf.
+func (a *agent) armSpeechFallback(started time.Time, chars int) {
+	after := time.Duration(chars) * 250 * time.Millisecond
+	if after < 20*time.Second {
+		after = 20 * time.Second
+	}
+	if after > 6*time.Minute {
+		after = 6 * time.Minute
+	}
+	time.AfterFunc(after, func() {
+		a.mu.Lock()
+		if a.spokenAt.IsZero() || !a.spokenAt.Equal(started) {
+			a.mu.Unlock()
+			return
+		}
+		a.spokenAt = time.Time{}
+		a.spokenChars = 0
+		a.restore()
+		wake := a.config.WakeAfterSpeech
+		a.mu.Unlock()
+		log.Print("speech end not observed; audio restored by fallback")
+		if wake {
+			a.wakeForNextTurn("speech timeout")
+		}
+	})
+}
+
+// armSpeakFallback restores the output if the device never echoes a Speak
+// instruction for our TTS, so a dropped request cannot leave it muted.
+func (a *agent) armSpeakFallback() {
+	time.AfterFunc(15*time.Second, func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.speakUntil.IsZero() {
+			return
+		}
+		a.speakUntil = time.Time{}
+		a.restore()
+		log.Print("speech not observed; audio restored by fallback")
+	})
 }

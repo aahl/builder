@@ -376,6 +376,26 @@ func TestValidateRouting(t *testing.T) {
 	}
 }
 
+func TestWakeAfterSpeechRoundTrip(t *testing.T) {
+	cfg, err := buildConfig(setupInput{Account: "a", Password: "p", WakeAfterSpeech: true}, nil)
+	if err != nil || !cfg.WakeAfterSpeech {
+		t.Fatalf("buildConfig lost the flag: %+v %v", cfg, err)
+	}
+	existing := &xiaobot.Config{Account: "a"}
+	out, err := applyRuntime(existing, runtimeInput{ContextMode: "session", WakeAfterSpeech: true})
+	if err != nil || !out.WakeAfterSpeech {
+		t.Fatalf("applyRuntime lost the flag: %+v %v", out, err)
+	}
+	if !maskedWake(out) {
+		t.Fatal("public config should expose the flag")
+	}
+}
+
+func maskedWake(cfg xiaobot.Config) bool {
+	out := buildPublicConfig(&cfg, deviceMatch{}, "")
+	return out.WakeAfterSpeech
+}
+
 func TestNormalizeSpeechChars(t *testing.T) {
 	if v, err := normalizeSpeechChars(0); err != nil || v != 240 {
 		t.Fatalf("default = %d %v", v, err)

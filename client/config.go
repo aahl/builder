@@ -37,6 +37,11 @@ type Config struct {
 	MCPServers       []MCPServer   `json:"mcp_servers,omitempty" toml:"mcp_servers,omitempty"` // Streamable HTTP MCP endpoints
 	Routing          RoutingConfig `json:"routing,omitempty" toml:"routing,omitempty"`         // native vs DeepSeek split
 
+	// WakeAfterSpeech triggers a wake-up as soon as MICO reports that the answer
+	// finished playing, so the user can speak the next turn without saying the
+	// wake word again.
+	WakeAfterSpeech bool `json:"wake_after_speech" toml:"wake_after_speech"`
+
 	// SpeechMaxChars caps what is handed to the device TTS. MICO rejects long
 	// utterances outright, so the limit stays conservative and configurable.
 	SpeechMaxChars int `json:"speech_max_chars,omitempty" toml:"speech_max_chars,omitempty"`

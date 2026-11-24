@@ -37,6 +37,7 @@ type agent struct {
 	answerer   *voiceanswer.Engine
 	config     *xiaobot.Config
 	conv       *convStore
+	routing    devicevoice.Routing
 	generation int
 	cancel     context.CancelFunc
 	pending    string
@@ -85,9 +86,9 @@ func (a *agent) onQuery(query string) {
 		a.cancel()
 	}
 	a.pending = ""
-	if devicevoice.NativeRequest(q) {
+	if a.routing.Native(q) {
 		a.restore()
-		log.Print("route=native")
+		log.Printf("route=native mode=%s", a.routing.Mode)
 		return
 	}
 	if err := a.gate.Mute(); err != nil {
@@ -222,8 +223,14 @@ func main() {
 	answerer := &voiceanswer.Engine{Chat: client, Search: deepseekweb.NewClient(cfg.OpenAIKey), Model: cfg.Bot, Prompt: cfg.Prompt, MaxTokens: maxTokens}
 	answerer.Tools = loadMCPTools(cfg)
 	conv := newConvStore(cfg.ContextMode, cfg.ContextTurns, time.Duration(cfg.ContextTTLSec)*time.Second)
-	a := &agent{gate: gate, box: box, client: client, config: cfg, answerer: answerer, conv: conv}
-	log.Printf("context=%s turns=%d ttl=%ds thinking=%s timeout=%ds tools=%d", cfg.ContextMode, cfg.ContextTurns, cfg.ContextTTLSec, cfg.ThinkingMode, cfg.AnswerTimeoutSec, len(answerer.Tools))
+	routing := devicevoice.Routing{
+		Mode:          cfg.Routing.Mode,
+		ExtraNative:   cfg.Routing.ExtraNative,
+		ExtraAgent: cfg.Routing.ExtraAgent,
+		DisableNative: cfg.Routing.DisableNative,
+	}
+	a := &agent{gate: gate, box: box, client: client, config: cfg, answerer: answerer, conv: conv, routing: routing}
+	log.Printf("context=%s turns=%d ttl=%ds thinking=%s timeout=%ds tools=%d routing=%s", cfg.ContextMode, cfg.ContextTurns, cfg.ContextTTLSec, cfg.ThinkingMode, cfg.AnswerTimeoutSec, len(answerer.Tools), routingMode(routing))
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 	go func() {
@@ -265,4 +272,11 @@ func main() {
 	}
 	cancel()
 	cmd.Wait()
+}
+
+func routingMode(r devicevoice.Routing) string {
+	if r.Mode != "" {
+		return r.Mode
+	}
+	return "auto"
 }

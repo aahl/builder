@@ -358,3 +358,20 @@ func TestBuildConfigCarriesMCPAndTimeout(t *testing.T) {
 		t.Fatal("bad timeout accepted")
 	}
 }
+
+func TestValidateRouting(t *testing.T) {
+	got, err := validateRouting(xiaobot.RoutingConfig{Mode: "Agent", ExtraAgent: []string{" 打开 ", ""}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Mode != "agent" || len(got.ExtraAgent) != 1 || got.ExtraAgent[0] != "打开" {
+		t.Fatalf("routing not normalized: %+v", got)
+	}
+	if _, err := validateRouting(xiaobot.RoutingConfig{Mode: "bogus"}); err == nil {
+		t.Fatal("invalid mode accepted")
+	}
+	auto, err := validateRouting(xiaobot.RoutingConfig{Mode: "auto"})
+	if err != nil || auto.Mode != "" {
+		t.Fatalf("auto should clear mode: %+v %v", auto, err)
+	}
+}

@@ -33,8 +33,9 @@ type Config struct {
 
 	ThinkingMode string `json:"thinking_mode" toml:"thinking_mode"` // off|low|high|max
 
-	AnswerTimeoutSec int         `json:"answer_timeout_sec" toml:"answer_timeout_sec"`       // 10..120, default 30
-	MCPServers       []MCPServer `json:"mcp_servers,omitempty" toml:"mcp_servers,omitempty"` // Streamable HTTP MCP endpoints
+	AnswerTimeoutSec int           `json:"answer_timeout_sec" toml:"answer_timeout_sec"`       // 10..120, default 30
+	MCPServers       []MCPServer   `json:"mcp_servers,omitempty" toml:"mcp_servers,omitempty"` // Streamable HTTP MCP endpoints
+	Routing          RoutingConfig `json:"routing,omitempty" toml:"routing,omitempty"`         // native vs DeepSeek split
 
 	Keywords             []string `json:"keyword" toml:"keyword"`                             //自定义请求词列表	["请问"]
 	ChangePromptKeywords []string `json:"change_prompt_keyword" toml:"change_prompt_keyword"` //更改提示词触发列表	["更改提示词"]
@@ -130,6 +131,15 @@ func (c *Config) PostInit() error {
 }
 
 // Normalize applies bounded defaults for context and thinking options.
+// RoutingConfig tweaks the keyword rules that decide whether a query keeps the
+// native assistant. Empty fields keep the built-in behaviour.
+type RoutingConfig struct {
+	Mode          string   `json:"mode,omitempty" toml:"mode,omitempty"` // auto|agent|native
+	ExtraNative   []string `json:"extra_native,omitempty" toml:"extra_native,omitempty"`
+	ExtraAgent []string `json:"extra_agent,omitempty" toml:"extra_agent,omitempty"`
+	DisableNative []string `json:"disable_native,omitempty" toml:"disable_native,omitempty"`
+}
+
 // MCPServer describes one Streamable HTTP MCP endpoint. Disabled servers are
 // skipped at startup; headers are sent verbatim on every request.
 type MCPServer struct {
@@ -173,6 +183,38 @@ func (c *Config) Normalize() {
 		c.AnswerTimeoutSec = 120
 	}
 	c.MCPServers = normalizeMCPServers(c.MCPServers)
+	c.Routing = normalizeRouting(c.Routing)
+}
+
+func normalizeRouting(in RoutingConfig) RoutingConfig {
+	switch strings.ToLower(strings.TrimSpace(in.Mode)) {
+	case "auto", "":
+		in.Mode = ""
+	case "agent":
+		in.Mode = "agent"
+	case "native":
+		in.Mode = "native"
+	default:
+		in.Mode = ""
+	}
+	in.ExtraNative = cleanKeywords(in.ExtraNative)
+	in.ExtraAgent = cleanKeywords(in.ExtraAgent)
+	in.DisableNative = cleanKeywords(in.DisableNative)
+	return in
+}
+
+func cleanKeywords(in []string) []string {
+	var out []string
+	for _, word := range in {
+		word = strings.TrimSpace(word)
+		if word != "" {
+			out = append(out, word)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // normalizeMCPServers drops unusable endpoints and fills safe defaults so the

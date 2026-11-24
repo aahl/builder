@@ -15,5 +15,11 @@
   "context_ttl_sec": 0,
   "thinking_mode": "off",
   "answer_timeout_sec": 30,
-  "mcp_servers": []
+  "mcp_servers": [],
+  "routing": {
+    "mode": "auto",
+    "extra_agent": [],
+    "extra_native": [],
+    "disable_native": []
+  }
 }

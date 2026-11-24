@@ -83,8 +83,9 @@ type setupInput struct {
 	ContextTTLSec int    `json:"context_ttl_sec"`
 	ThinkingMode  string `json:"thinking_mode"`
 
-	AnswerTimeoutSec int        `json:"answer_timeout_sec"`
-	MCPServers       []mcpInput `json:"mcp_servers"`
+	AnswerTimeoutSec int                   `json:"answer_timeout_sec"`
+	MCPServers       []mcpInput            `json:"mcp_servers"`
+	Routing          xiaobot.RoutingConfig `json:"routing"`
 }
 
 type mcpInput struct {
@@ -205,8 +206,13 @@ func buildConfig(in setupInput, existing *xiaobot.Config) (xiaobot.Config, error
 	if err != nil {
 		return xiaobot.Config{}, err
 	}
+	routing, err := validateRouting(in.Routing)
+	if err != nil {
+		return xiaobot.Config{}, err
+	}
 	cfg.MCPServers = servers
 	cfg.AnswerTimeoutSec = timeout
+	cfg.Routing = routing
 	cfg.Normalize()
 	return cfg, nil
 }
@@ -436,8 +442,9 @@ type publicConfig struct {
 	ContextTTLSec int    `json:"context_ttl_sec"`
 	ThinkingMode  string `json:"thinking_mode"`
 
-	AnswerTimeoutSec int         `json:"answer_timeout_sec"`
-	MCPServers       []publicMCP `json:"mcp_servers"`
+	AnswerTimeoutSec int                   `json:"answer_timeout_sec"`
+	MCPServers       []publicMCP           `json:"mcp_servers"`
+	Routing          xiaobot.RoutingConfig `json:"routing"`
 }
 
 func loadDeviceMatch() deviceMatch {
@@ -481,6 +488,10 @@ func buildPublicConfig(cfg *xiaobot.Config, dm deviceMatch, dns string) publicCo
 	out.ThinkingMode = cfg.ThinkingMode
 	out.AnswerTimeoutSec = cfg.AnswerTimeoutSec
 	out.MCPServers = maskMCP(cfg.MCPServers)
+	out.Routing = cfg.Routing
+	if out.Routing.Mode == "" {
+		out.Routing.Mode = "auto"
+	}
 	return out
 }
 
@@ -504,6 +515,34 @@ func normalizeAnswerTimeout(v int) (int, error) {
 		return 0, fmt.Errorf("回答超时必须在 10–120 秒之间")
 	}
 	return v, nil
+}
+
+func validateRouting(in xiaobot.RoutingConfig) (xiaobot.RoutingConfig, error) {
+	switch strings.ToLower(strings.TrimSpace(in.Mode)) {
+	case "", "auto":
+		in.Mode = ""
+	case "agent":
+		in.Mode = "agent"
+	case "native":
+		in.Mode = "native"
+	default:
+		return xiaobot.RoutingConfig{}, fmt.Errorf("路由模式无效")
+	}
+	in.ExtraNative = cleanKeywords(in.ExtraNative)
+	in.ExtraAgent = cleanKeywords(in.ExtraAgent)
+	in.DisableNative = cleanKeywords(in.DisableNative)
+	return in, nil
+}
+
+func cleanKeywords(in []string) []string {
+	var out []string
+	for _, word := range in {
+		word = strings.TrimSpace(word)
+		if word != "" {
+			out = append(out, word)
+		}
+	}
+	return out
 }
 
 // normalizeMCP validates the server list and restores masked header values from
@@ -618,8 +657,9 @@ type runtimeInput struct {
 	ContextTTLSec int    `json:"context_ttl_sec"`
 	ThinkingMode  string `json:"thinking_mode"`
 
-	AnswerTimeoutSec int        `json:"answer_timeout_sec"`
-	MCPServers       []mcpInput `json:"mcp_servers"`
+	AnswerTimeoutSec int                   `json:"answer_timeout_sec"`
+	MCPServers       []mcpInput            `json:"mcp_servers"`
+	Routing          xiaobot.RoutingConfig `json:"routing"`
 }
 
 func applyRuntime(cfg *xiaobot.Config, in runtimeInput) (xiaobot.Config, error) {
@@ -643,8 +683,13 @@ func applyRuntime(cfg *xiaobot.Config, in runtimeInput) (xiaobot.Config, error) 
 	out.ContextTurns = turns
 	out.ContextTTLSec = ttl
 	out.ThinkingMode = thinking
+	routing, err := validateRouting(in.Routing)
+	if err != nil {
+		return xiaobot.Config{}, err
+	}
 	out.MCPServers = servers
 	out.AnswerTimeoutSec = answerTimeout
+	out.Routing = routing
 	out.Normalize()
 	return out, nil
 }

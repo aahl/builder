@@ -36,3 +36,32 @@ func TestLocalSpeechEvents(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestRoutingModeOverride(t *testing.T) {
+	if (Routing{Mode: "agent"}).Native("现在几点") {
+		t.Fatal("agent mode should not route native")
+	}
+	if !(Routing{Mode: "native"}).Native("彩虹是怎么形成的") {
+		t.Fatal("native mode should route everything native")
+	}
+}
+
+func TestRoutingExtraKeywords(t *testing.T) {
+	r := Routing{ExtraAgent: []string{"打开"}}
+	if r.Native("打开客厅灯") {
+		t.Fatal("extra agent keyword must win")
+	}
+	r = Routing{ExtraNative: []string{"随机数"}}
+	if !r.Native("给我一个随机数") {
+		t.Fatal("extra native keyword ignored")
+	}
+}
+
+func TestRoutingDisableNativeKeyword(t *testing.T) {
+	if !(Routing{}).Native("打开客厅灯") {
+		t.Fatal("default should be native")
+	}
+	if (Routing{DisableNative: []string{"打开"}}).Native("打开客厅灯") {
+		t.Fatal("disabled keyword still routes native")
+	}
+}

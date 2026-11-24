@@ -108,6 +108,26 @@
     <label>MCP 服务器 <span class="hint">JSON 数组；请求头值显示为 *** 表示保持原值</span></label>
     <textarea id="mcp_servers" rows="6" spellcheck="false" placeholder='[{"name":"home","url":"https://example.com/mcp","headers":{"Authorization":"Bearer ..."},"timeout_sec":8}]'></textarea>
 
+    <label>路由模式 <span class="hint">auto 走内置规则；下面的关键词可逐条覆盖</span></label>
+    <select id="routing_mode">
+      <option value="auto" selected>自动（内置规则）</option>
+      <option value="agent">全部交给 agent</option>
+      <option value="native">全部交给原生小爱</option>
+    </select>
+
+    <div class="row">
+      <div>
+        <label>强制 agent <span class="hint">逗号分隔，优先于内置</span></label>
+        <input type="text" id="routing_extra_agent" placeholder="打开,关闭,开灯">
+      </div>
+      <div>
+        <label>强制原生 <span class="hint">逗号分隔</span></label>
+        <input type="text" id="routing_extra_native" placeholder="随便聊聊">
+      </div>
+    </div>
+    <label>禁用内置原生关键词 <span class="hint">逗号分隔，仅去掉内置词</span></label>
+    <input type="text" id="routing_disable_native" placeholder="打开,关闭,开灯">
+
     <label class="check"><input type="checkbox" id="use_command" checked> 使用 MI command 控制（LX04 建议勾选）</label>
     <label class="check"><input type="checkbox" id="speak" checked> 完成后发送一句测试播报</label>
 
@@ -155,6 +175,10 @@ function parseMCP() {
   return list;
 }
 
+function splitList(value) {
+  return value.split(/[,，]/).map(s => s.trim()).filter(Boolean);
+}
+
 function runtimeBody() {
   const body = {
     context_mode: $('context_mode').value,
@@ -167,6 +191,12 @@ function runtimeBody() {
   body.answer_timeout_sec = parseInt($('answer_timeout_sec').value, 10) || 30;
   if (body.answer_timeout_sec < 10 || body.answer_timeout_sec > 120) throw new Error('回答超时必须在 10–120 秒之间');
   body.mcp_servers = parseMCP();
+  body.routing = {
+    mode: $('routing_mode').value,
+    extra_agent: splitList($('routing_extra_agent').value),
+    extra_native: splitList($('routing_extra_native').value),
+    disable_native: splitList($('routing_disable_native').value)
+  };
   return body;
 }
 
@@ -222,6 +252,12 @@ async function loadConfig() {
     if (c.thinking_mode) $('thinking_mode').value = c.thinking_mode;
     if (c.answer_timeout_sec) $('answer_timeout_sec').value = c.answer_timeout_sec;
     $('mcp_servers').value = (c.mcp_servers && c.mcp_servers.length) ? JSON.stringify(c.mcp_servers, null, 2) : '';
+    if (c.routing) {
+      if (c.routing.mode) $('routing_mode').value = c.routing.mode;
+      $('routing_extra_agent').value = (c.routing.extra_agent || []).join(',');
+      $('routing_extra_native').value = (c.routing.extra_native || []).join(',');
+      $('routing_disable_native').value = (c.routing.disable_native || []).join(',');
+    }
     syncContext();
   } catch (e) {
     // A missing config must not block the initial setup form.

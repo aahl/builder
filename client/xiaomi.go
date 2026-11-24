@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -256,6 +257,56 @@ func (mt *XiaoMi) StopSpeaker() error {
 func (mt *XiaoMi) StopPlayer() error {
 	_, err := mt.minaService.PlayerStop(mt.deviceID)
 	return err
+}
+
+// MediaPlaying reports whether the speaker's own player is playing. The
+// built-in player exposes no query API, so its state is read from the
+// framework media session dump.
+func (mt *XiaoMi) MediaPlaying() bool {
+	dump, err := exec.Command("/system/bin/dumpsys", "media_session").Output()
+	if err != nil {
+		return false
+	}
+	return mediaSessionPlaying(string(dump))
+}
+
+// PauseMedia pauses built-in playback and reports whether a key was sent.
+// MICO advertises ACTION_PLAY_PAUSE but not ACTION_PAUSE, so the toggle key is
+// the only option, and it must run only while something is playing: on a
+// paused player the same key would resume it.
+func (mt *XiaoMi) PauseMedia() bool {
+	if !mt.MediaPlaying() {
+		return false
+	}
+	if out, err := exec.Command("/system/bin/input", "keyevent", "85").CombinedOutput(); err != nil {
+		log.Printf("media pause failed: %v %s", err, strings.TrimSpace(string(out)))
+		return false
+	}
+	log.Print("media pause key sent")
+	return true
+}
+
+// mediaSessionPlaying reports whether the speaker's own player is in the
+// playing state, by reading the media button session record from a dumpsys
+// dump. Anything it cannot parse counts as idle, so a stale or missing dump
+// never toggles playback.
+func mediaSessionPlaying(dump string) bool {
+	lines := strings.Split(dump, "\n")
+	for i, line := range lines {
+		if !strings.Contains(line, "MICO.player.video com.xiaomi.micolauncher") {
+			continue
+		}
+		end := i + 12
+		if end > len(lines) {
+			end = len(lines)
+		}
+		for _, record := range lines[i+1 : end] {
+			if strings.Contains(record, "state=PlaybackState {state=3") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (mt *XiaoMi) hardwareCommand(index int) string {

@@ -44,8 +44,12 @@ type agent struct {
 	speakUntil  time.Time
 	spokenAt    time.Time
 	spokenChars int
-	lastQuery   string
-	lastAt      time.Time
+	// ownedMedia marks that the current query made the device start playing
+	// something (news, music): the agent pauses it and keeps it paused, while
+	// playback that was already running keeps running.
+	ownedMedia bool
+	lastQuery  string
+	lastAt     time.Time
 }
 
 // Network errors can include signed login URLs. Keep those URLs out of logs.
@@ -81,6 +85,9 @@ func (a *agent) onQuery(query string) {
 	if q == "" {
 		return
 	}
+	// Sample before the native pipeline gets a chance to start playback, so
+	// "was this query playing something already" stays answerable.
+	mediaBefore := a.box.MediaPlaying()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if q == a.lastQuery && time.Since(a.lastAt) < 2*time.Second {
@@ -94,6 +101,7 @@ func (a *agent) onQuery(query string) {
 		a.cancel()
 	}
 	a.pending = ""
+	a.ownedMedia = false
 	if a.routing.Native(q) {
 		a.restore()
 		log.Printf("route=native mode=%s", a.routing.Mode)
@@ -109,7 +117,7 @@ func (a *agent) onQuery(query string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(a.config.AnswerTimeoutSec)*time.Second)
 	a.cancel = cancel
 	log.Printf("route=agent query=%s", q)
-	go a.answer(ctx, generation, q, key, history)
+	go a.answer(ctx, generation, q, key, history, mediaBefore)
 	// Bounded watchdog restores audio even if the network or native TTS stalls.
 	go func() {
 		<-ctx.Done()
@@ -122,7 +130,7 @@ func (a *agent) onQuery(query string) {
 		a.restore()
 	}()
 }
-func (a *agent) answer(ctx context.Context, generation int, query, key string, history []voiceanswer.Turn) {
+func (a *agent) answer(ctx context.Context, generation int, query, key string, history []voiceanswer.Turn, mediaBefore bool) {
 	started := time.Now()
 	response, err := a.answerer.Answer(ctx, query, history)
 	text := devicevoice.SpeechTextLimit(response.Text, a.config.SpeechMaxChars)
@@ -158,10 +166,17 @@ func (a *agent) answer(ctx context.Context, generation int, query, key string, h
 	a.pending = text
 	a.spokenAt = time.Now()
 	a.spokenChars = len([]rune(text))
+	// Playback this query started is paused while the output is still muted,
+	// so restoring the audio cannot revive a native news broadcast mid-stream.
+	// Playback that was already running keeps running.
+	a.ownedMedia = !mediaBefore
 	waitUntilFinish := a.config.WakeAfterSpeech
 	spokenAt := a.spokenAt
 	a.speakUntil = time.Now().Add(20 * time.Second)
 	a.mu.Unlock()
+	if !mediaBefore && a.box.PauseMedia() {
+		log.Print("paused playback started by this query")
+	}
 	if waitUntilFinish {
 		a.armSpeechFallback(spokenAt, len([]rune(text)))
 	}
@@ -321,12 +336,18 @@ func (a *agent) onSpeechEnd() {
 }
 
 // wakeForNextTurn asks the device to enter its listening state right after the
-// answer, so the user can continue without saying the wake word again.
+// answer, so the user can continue without saying the wake word again. Only
+// playback started by this query is paused again (in case MICO resumed it for
+// the wake); the user's own music keeps playing.
 func (a *agent) wakeForNextTurn(reason string) {
 	a.mu.Lock()
 	generation := a.generation
+	owned := a.ownedMedia
 	a.mu.Unlock()
 	go func() {
+		if owned {
+			a.box.PauseMedia()
+		}
 		a.mu.Lock()
 		stale := a.generation != generation
 		if !stale {
@@ -334,7 +355,7 @@ func (a *agent) wakeForNextTurn(reason string) {
 		}
 		a.mu.Unlock()
 		if stale {
-			// A new question arrived while the wake ran; the device is already
+			// A new question arrived while the pause ran; the device is already
 			// engaged and must not be woken again mid-sentence.
 			return
 		}

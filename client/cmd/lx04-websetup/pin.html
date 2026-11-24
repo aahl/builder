@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小爱音箱 LX04 · 输入配置码</title>
+<style>
+  :root { color-scheme: light; --fg:#1f2937; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb; --ok:#059669; --err:#dc2626; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; margin:0; padding:24px; background:#f9fafb; color:var(--fg); }
+  .card { max-width:420px; margin:0 auto; background:#fff; border:1px solid var(--line); border-radius:12px; padding:24px; box-shadow:0 4px 12px rgba(0,0,0,.04); }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:13px; margin:0 0 20px; line-height:1.6; }
+  label { display:block; font-size:13px; font-weight:600; margin:14px 0 6px; }
+  #pin { width:100%; padding:14px 12px; border:1px solid var(--line); border-radius:8px; font-size:26px; letter-spacing:10px; text-align:center; font-family:ui-monospace, Menlo, monospace; }
+  #pin:focus { outline:2px solid rgba(37,99,235,.4); border-color:var(--accent); }
+  button { width:100%; padding:12px; border:0; border-radius:8px; font-size:15px; font-weight:600; cursor:pointer; }
+  #enter { margin-top:18px; background:var(--accent); color:#fff; }
+  #play { margin-top:10px; background:#f3f4f6; color:var(--fg); }
+  button:disabled { opacity:.6; cursor:not-allowed; }
+  #status { margin-top:16px; padding:12px 14px; border-radius:8px; background:#f3f4f6; font-size:13px; line-height:1.7; display:none; }
+  #status.ok { background:#ecfdf5; color:var(--ok); }
+  #status.err { background:#fef2f2; color:var(--err); }
+  code { background:#f3f4f6; padding:2px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>输入配置码</h1>
+  <p class="sub">6 位配置码保存在音箱的 <code>websetup.pin</code> 里。不方便查时，点下面的按钮让音箱读出来。</p>
+
+  <label>配置码</label>
+  <input type="text" id="pin" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="000000">
+
+  <button id="enter">进入配置</button>
+  <button id="play">让音箱读出来</button>
+  <div id="status"></div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+function showStatus(text, kind) {
+  const el = $('status');
+  el.style.display = 'block';
+  el.className = kind || '';
+  el.textContent = text;
+}
+
+async function post(path, body) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body || {})
+  });
+  const raw = await res.text().catch(() => '');
+  let data = {};
+  try { data = JSON.parse(raw); } catch (e) { data = { message: raw.trim() }; }
+  if (!res.ok) throw new Error(data.detail || data.error || data.message || ('HTTP ' + res.status));
+  return data;
+}
+
+$('pin').addEventListener('input', () => {
+  $('pin').value = $('pin').value.replace(/\D/g, '').slice(0, 6);
+});
+
+$('enter').addEventListener('click', async () => {
+  const pin = $('pin').value.trim();
+  if (pin.length !== 6) { showStatus('请填写 6 位配置码', 'err'); return; }
+  $('enter').disabled = true;
+  try {
+    await post('/api/pin', {pin});
+    location.href = '/';
+  } catch (e) {
+    showStatus(e.message, 'err');
+    $('enter').disabled = false;
+  }
+});
+
+$('pin').addEventListener('keydown', e => {
+  if (e.key === 'Enter') $('enter').click();
+});
+
+$('play').addEventListener('click', async () => {
+  $('play').disabled = true;
+  showStatus('正在播放，请留意音箱…');
+  try {
+    await post('/api/speak');
+    showStatus('已播放，听到 6 个数字后填入即可。', 'ok');
+  } catch (e) {
+    showStatus('播放失败：' + e.message, 'err');
+  }
+  $('play').disabled = false;
+});
+</script>
+</body>
+</html>

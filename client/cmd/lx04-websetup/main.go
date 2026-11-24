@@ -10,6 +10,7 @@ package main
 import (
 	"crypto/rand"
 	"embed"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -30,7 +31,7 @@ import (
 	"xiaobot"
 )
 
-//go:embed setup.html
+//go:embed setup.html pin.html
 var page embed.FS
 
 const (
@@ -38,13 +39,18 @@ const (
 	statusName    = "bootstrap-status.json"
 	otpName       = "otp.txt"
 	urlName       = "websetup.url"
+	pinName       = "websetup.pin"
 	logName       = "websetup.log"
 	urlTimeout    = 24 * time.Hour
+
+	sessionCookie = "lx04_setup"
+	sessionMaxAge = 24 * 60 * 60
 )
 
 var (
 	mu          sync.Mutex
 	setupToken  string
+	setupPin    string
 	cfgPath     string
 	devicePath  string
 	appDir      string
@@ -52,6 +58,10 @@ var (
 	urlIssuedAt time.Time
 	running     bool
 	runErr      string
+
+	pinMu       sync.Mutex
+	pinFailures int
+	pinLockedAt time.Time
 )
 
 type setupInput struct {
@@ -79,6 +89,16 @@ func newToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
+}
+
+// newPIN returns a six-digit numeric setup code. It is short enough to read
+// from a file and type on a phone, and guessing is throttled by pinLocked.
+func newPIN() (string, error) {
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", binary.BigEndian.Uint32(b)%1000000), nil
 }
 
 // validDNS mirrors runtimeenv.ConfigureDNSFromEnv's literal-IP requirement so
@@ -199,7 +219,13 @@ func readStatus() statusResponse {
 }
 
 func authorized(r *http.Request) bool {
-	token := r.URL.Query().Get("token")
+	token := ""
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		token = c.Value
+	}
+	if token == "" {
+		token = r.URL.Query().Get("token")
+	}
 	if token == "" && r.Method == http.MethodPost {
 		var body struct {
 			Token string `json:"token"`
@@ -235,16 +261,109 @@ func handlePage(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	content, err := fs.ReadFile(page, "setup.html")
+	if !authorized(r) {
+		servePage(w, "pin.html")
+		return
+	}
+	if token := r.URL.Query().Get("token"); token != "" {
+		// Move the one-time token into an HttpOnly cookie and clean the URL.
+		setSession(w, token)
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+	servePage(w, "setup.html")
+}
+
+func servePage(w http.ResponseWriter, name string) {
+	content, err := fs.ReadFile(page, name)
 	if err != nil {
 		http.Error(w, "page unavailable", http.StatusInternalServerError)
 		return
 	}
-	token := r.URL.Query().Get("token")
-	content = []byte(strings.ReplaceAll(string(content), "__WEBSETUP_TOKEN__", token))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(content)
+}
+
+func setSession(w http.ResponseWriter, token string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   sessionMaxAge,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+}
+
+// pinLocked reports whether wrong PIN attempts should be refused for now. A
+// six-digit PIN is short, so the page must not allow fast guessing.
+func pinLocked() bool {
+	pinMu.Lock()
+	defer pinMu.Unlock()
+	return time.Since(pinLockedAt) < time.Minute
+}
+
+func pinFailed() {
+	pinMu.Lock()
+	defer pinMu.Unlock()
+	pinFailures++
+	if pinFailures >= 5 {
+		pinFailures = 0
+		pinLockedAt = time.Now()
+	}
+}
+
+func pinAccepted() {
+	pinMu.Lock()
+	pinFailures = 0
+	pinLockedAt = time.Time{}
+	pinMu.Unlock()
+}
+
+func handlePIN(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var in struct {
+		PIN string `json:"pin"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&in); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if pinLocked() {
+		http.Error(w, "尝试次数过多，请 1 分钟后再试", http.StatusTooManyRequests)
+		return
+	}
+	if !subtleEqual(strings.TrimSpace(in.PIN), setupPin) {
+		pinFailed()
+		http.Error(w, "配置码不正确", http.StatusUnauthorized)
+		return
+	}
+	pinAccepted()
+	setSession(w, setupToken)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+}
+
+func handleSpeak(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if pinLocked() {
+		http.Error(w, "尝试次数过多，请稍后再试", http.StatusTooManyRequests)
+		return
+	}
+	if err := speakPIN(setupPin); err != nil {
+		log.Printf("speak pin failed: %v", err)
+		http.Error(w, "播放失败："+err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"status": "played"})
 }
 
 func handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -576,7 +695,9 @@ func withAuth(next http.HandlerFunc) http.HandlerFunc {
 
 func router() *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", withAuth(handlePage))
+	mux.HandleFunc("/", handlePage)
+	mux.HandleFunc("/api/pin", handlePIN)
+	mux.HandleFunc("/api/speak", handleSpeak)
 	mux.HandleFunc("/api/status", withAuth(handleStatus))
 	mux.HandleFunc("/api/config", withAuth(handleConfig))
 	mux.HandleFunc("/api/runtime", withAuth(handleRuntime))
@@ -586,6 +707,14 @@ func router() *http.ServeMux {
 }
 
 func main() {
+	// Go's TLS stack does not pick up Android's trust store on its own, and the
+	// PIN playback needs HTTPS to the TTS endpoint.
+	if os.Getenv("SSL_CERT_DIR") == "" {
+		if _, err := os.Stat("/system/etc/security/cacerts"); err == nil {
+			_ = os.Setenv("SSL_CERT_DIR", "/system/etc/security/cacerts")
+		}
+	}
+
 	configFlag := flag.String("config", defaultConfig, "private config file")
 	deviceFlag := flag.String("device-file", "", "private JSON with serial_number and/or mac")
 	listen := flag.String("listen", "0.0.0.0:9997", "listen address for the setup page")
@@ -617,6 +746,15 @@ func main() {
 	setupToken = token
 	urlIssuedAt = time.Now()
 
+	pin, err := newPIN()
+	if err != nil {
+		log.Fatal("cannot generate setup pin")
+	}
+	setupPin = pin
+	if err := atomicWrite(filepath.Join(appDir, pinName), []byte(pin+"\n"), 0600); err != nil {
+		log.Fatalf("cannot write %s: %v", pinName, err)
+	}
+
 	host, port, err := net.SplitHostPort(*listen)
 	if err != nil {
 		log.Fatal("-listen must be host:port")
@@ -628,7 +766,7 @@ func main() {
 	if err := atomicWrite(filepath.Join(appDir, urlName), []byte(url+"\n"), 0600); err != nil {
 		log.Fatalf("cannot write %s: %v", urlName, err)
 	}
-	log.Printf("web setup ready: see %s for the one-time URL", urlName)
+	log.Printf("web setup ready: %s; the setup code is in %s", urlName, pinName)
 
 	server := &http.Server{
 		Addr:              *listen,

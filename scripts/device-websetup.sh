@@ -29,7 +29,7 @@ if [ -r dns-server.txt ]; then
     export XIAOBOT_DNS_SERVER
 fi
 
-echo "Starting web setup; read $APP/websetup.url for the one-time URL."
+echo "Starting web setup; the setup code is in $APP/websetup.pin, fallback URL in $APP/websetup.url."
 exec ./lx04-websetup \
     -config "$APP/config.json" \
     -device-file "$APP/device-match.json" \

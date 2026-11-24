@@ -4,10 +4,13 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"xiaobot"
 )
@@ -112,13 +115,16 @@ func TestReadStatusNeverReadsSecrets(t *testing.T) {
 	}
 }
 
-func TestPageInjectsToken(t *testing.T) {
+func TestPageUsesCookieInsteadOfEmbeddedToken(t *testing.T) {
 	content, err := fsReadPage()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(content, "__WEBSETUP_TOKEN__") {
-		t.Fatal("page must contain the token placeholder")
+	if strings.Contains(content, "__WEBSETUP_TOKEN__") {
+		t.Fatal("page must not embed the setup token")
+	}
+	if _, err := page.ReadFile("pin.html"); err != nil {
+		t.Fatalf("pin page missing: %v", err)
 	}
 }
 
@@ -191,4 +197,103 @@ func TestApplyRuntimePreservesFields(t *testing.T) {
 	if _, err := applyRuntime(nil, runtimeInput{}); err == nil {
 		t.Fatal("missing config accepted")
 	}
+}
+
+func TestNewPIN(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		pin, err := newPIN()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pin) != 6 {
+			t.Fatalf("bad pin %q", pin)
+		}
+		for _, r := range pin {
+			if r < '0' || r > '9' {
+				t.Fatalf("bad pin %q", pin)
+			}
+		}
+	}
+}
+
+func TestPinSpeechText(t *testing.T) {
+	if got := pinSpeechText("314159"); got != "配置码 三 一 四 一 五 九" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestTTSURLEscapesText(t *testing.T) {
+	raw := ttsURL(pinSpeechText("314159"))
+	if !strings.HasPrefix(raw, ttsEndpoint+"?") {
+		t.Fatalf("bad url %q", raw)
+	}
+	for _, want := range []string{"lan=zh", "spd=3", "source=web"} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("missing %s in %q", want, raw)
+		}
+	}
+	if strings.ContainsAny(raw, " \"") {
+		t.Fatalf("text not escaped: %q", raw)
+	}
+}
+
+func TestHandlePageServesPINPageWithoutSession(t *testing.T) {
+	setupToken, setupPin = "tok", "123456"
+	urlIssuedAt = time.Now()
+	rec := httptest.NewRecorder()
+	handlePage(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "输入配置码") {
+		t.Fatalf("expected pin page, got %d", rec.Code)
+	}
+}
+
+func TestHandlePageExchangesTokenForCookie(t *testing.T) {
+	setupToken, setupPin = "tok", "123456"
+	urlIssuedAt = time.Now()
+	rec := httptest.NewRecorder()
+	handlePage(rec, httptest.NewRequest(http.MethodGet, "/?token=tok", nil))
+	if rec.Code != http.StatusFound {
+		t.Fatalf("expected redirect, got %d", rec.Code)
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != sessionCookie || cookies[0].Value != "tok" || !cookies[0].HttpOnly {
+		t.Fatalf("bad cookie: %+v", cookies)
+	}
+}
+
+func TestHandlePIN(t *testing.T) {
+	setupToken, setupPin = "tok", "123456"
+	urlIssuedAt = time.Now()
+	pinMu.Lock()
+	pinFailures, pinLockedAt = 0, time.Time{}
+	pinMu.Unlock()
+
+	rec := httptest.NewRecorder()
+	handlePIN(rec, httptest.NewRequest(http.MethodPost, "/api/pin", strings.NewReader(`{"pin":"000000"}`)))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong pin should be rejected, got %d", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	handlePIN(rec, httptest.NewRequest(http.MethodPost, "/api/pin", strings.NewReader(`{"pin":"123456"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("correct pin rejected, got %d", rec.Code)
+	}
+	if cookies := rec.Result().Cookies(); len(cookies) == 0 || cookies[0].Name != sessionCookie {
+		t.Fatalf("session cookie missing: %+v", cookies)
+	}
+
+	pinMu.Lock()
+	pinFailures, pinLockedAt = 4, time.Time{}
+	pinMu.Unlock()
+	rec = httptest.NewRecorder()
+	handlePIN(rec, httptest.NewRequest(http.MethodPost, "/api/pin", strings.NewReader(`{"pin":"000000"}`)))
+	rec = httptest.NewRecorder()
+	handlePIN(rec, httptest.NewRequest(http.MethodPost, "/api/pin", strings.NewReader(`{"pin":"123456"}`)))
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected lockout, got %d", rec.Code)
+	}
+	pinMu.Lock()
+	pinFailures, pinLockedAt = 0, time.Time{}
+	pinMu.Unlock()
 }

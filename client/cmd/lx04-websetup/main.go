@@ -20,6 +20,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,7 +82,32 @@ type setupInput struct {
 	ContextTurns  int    `json:"context_turns"`
 	ContextTTLSec int    `json:"context_ttl_sec"`
 	ThinkingMode  string `json:"thinking_mode"`
+
+	AnswerTimeoutSec int        `json:"answer_timeout_sec"`
+	MCPServers       []mcpInput `json:"mcp_servers"`
 }
+
+type mcpInput struct {
+	Name       string            `json:"name"`
+	URL        string            `json:"url"`
+	Headers    map[string]string `json:"headers"`
+	TimeoutSec int               `json:"timeout_sec"`
+	Disabled   bool              `json:"disabled"`
+}
+
+type publicMCP struct {
+	Name       string            `json:"name"`
+	URL        string            `json:"url"`
+	Headers    map[string]string `json:"headers"`
+	TimeoutSec int               `json:"timeout_sec"`
+	Disabled   bool              `json:"disabled"`
+}
+
+const (
+	maskedHeader         = "***"
+	maxMCPServers        = 8
+	defaultAnswerTimeout = 30
+)
 
 func newToken() (string, error) {
 	b := make([]byte, 16)
@@ -135,7 +161,7 @@ func atomicWrite(path string, data []byte, mode os.FileMode) error {
 // buildConfig merges the submitted form into the existing private config so
 // advanced fields that the page does not expose (gpt_options, music_path, ...)
 // survive a web save.
-func buildConfig(in setupInput, existing *xiaobot.Config) xiaobot.Config {
+func buildConfig(in setupInput, existing *xiaobot.Config) (xiaobot.Config, error) {
 	cfg := xiaobot.Config{}
 	if existing != nil {
 		cfg = *existing
@@ -166,8 +192,23 @@ func buildConfig(in setupInput, existing *xiaobot.Config) xiaobot.Config {
 	cfg.ContextTurns = in.ContextTurns
 	cfg.ContextTTLSec = in.ContextTTLSec
 	cfg.ThinkingMode = in.ThinkingMode
+
+	var oldServers []xiaobot.MCPServer
+	if existing != nil {
+		oldServers = existing.MCPServers
+	}
+	servers, err := normalizeMCP(in.MCPServers, oldServers)
+	if err != nil {
+		return xiaobot.Config{}, err
+	}
+	timeout, err := normalizeAnswerTimeout(in.AnswerTimeoutSec)
+	if err != nil {
+		return xiaobot.Config{}, err
+	}
+	cfg.MCPServers = servers
+	cfg.AnswerTimeoutSec = timeout
 	cfg.Normalize()
-	return cfg
+	return cfg, nil
 }
 
 // statusResponse intentionally exposes only non-secret state. It never reads
@@ -394,6 +435,9 @@ type publicConfig struct {
 	ContextTurns  int    `json:"context_turns"`
 	ContextTTLSec int    `json:"context_ttl_sec"`
 	ThinkingMode  string `json:"thinking_mode"`
+
+	AnswerTimeoutSec int         `json:"answer_timeout_sec"`
+	MCPServers       []publicMCP `json:"mcp_servers"`
 }
 
 func loadDeviceMatch() deviceMatch {
@@ -435,6 +479,8 @@ func buildPublicConfig(cfg *xiaobot.Config, dm deviceMatch, dns string) publicCo
 	out.ContextTurns = cfg.ContextTurns
 	out.ContextTTLSec = cfg.ContextTTLSec
 	out.ThinkingMode = cfg.ThinkingMode
+	out.AnswerTimeoutSec = cfg.AnswerTimeoutSec
+	out.MCPServers = maskMCP(cfg.MCPServers)
 	return out
 }
 
@@ -448,6 +494,95 @@ func handleConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(out)
+}
+
+func normalizeAnswerTimeout(v int) (int, error) {
+	if v == 0 {
+		return defaultAnswerTimeout, nil
+	}
+	if v < 10 || v > 120 {
+		return 0, fmt.Errorf("回答超时必须在 10–120 秒之间")
+	}
+	return v, nil
+}
+
+// normalizeMCP validates the server list and restores masked header values from
+// the existing config, so the page never has to echo credentials back.
+func normalizeMCP(in []mcpInput, existing []xiaobot.MCPServer) ([]xiaobot.MCPServer, error) {
+	if len(in) > maxMCPServers {
+		return nil, fmt.Errorf("MCP 服务器最多 %d 个", maxMCPServers)
+	}
+	previous := make(map[string]xiaobot.MCPServer, len(existing))
+	for _, srv := range existing {
+		previous[srv.Name] = srv
+	}
+	out := make([]xiaobot.MCPServer, 0, len(in))
+	seen := map[string]bool{}
+	for _, srv := range in {
+		raw := strings.TrimSpace(srv.URL)
+		if raw == "" {
+			continue
+		}
+		parsed, err := url.Parse(raw)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return nil, fmt.Errorf("MCP 地址无效：%s", raw)
+		}
+		name := strings.TrimSpace(srv.Name)
+		if name == "" {
+			name = parsed.Hostname()
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("MCP 名称重复：%s", name)
+		}
+		seen[name] = true
+		timeout := srv.TimeoutSec
+		if timeout == 0 {
+			timeout = 8
+		}
+		if timeout < 1 || timeout > 60 {
+			return nil, fmt.Errorf("MCP 超时必须是 1–60 秒")
+		}
+		headers := map[string]string{}
+		for key, value := range srv.Headers {
+			key = strings.TrimSpace(key)
+			if key == "" {
+				continue
+			}
+			value = strings.TrimSpace(value)
+			if value == maskedHeader {
+				value = previous[name].Headers[key]
+			}
+			if value == "" || value == maskedHeader {
+				continue
+			}
+			headers[key] = value
+		}
+		if len(headers) == 0 {
+			headers = nil
+		}
+		out = append(out, xiaobot.MCPServer{Name: name, URL: raw, Headers: headers, TimeoutSec: timeout, Disabled: srv.Disabled})
+	}
+	return out, nil
+}
+
+func maskMCP(in []xiaobot.MCPServer) []publicMCP {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]publicMCP, 0, len(in))
+	for _, srv := range in {
+		headers := map[string]string{}
+		for key, value := range srv.Headers {
+			if strings.TrimSpace(value) != "" {
+				headers[key] = maskedHeader
+			}
+		}
+		if len(headers) == 0 {
+			headers = nil
+		}
+		out = append(out, publicMCP{Name: srv.Name, URL: srv.URL, Headers: headers, TimeoutSec: srv.TimeoutSec, Disabled: srv.Disabled})
+	}
+	return out
 }
 
 func validateRuntime(mode string, turns, ttl int, thinking string) (string, int, int, string, error) {
@@ -482,6 +617,9 @@ type runtimeInput struct {
 	ContextTurns  int    `json:"context_turns"`
 	ContextTTLSec int    `json:"context_ttl_sec"`
 	ThinkingMode  string `json:"thinking_mode"`
+
+	AnswerTimeoutSec int        `json:"answer_timeout_sec"`
+	MCPServers       []mcpInput `json:"mcp_servers"`
 }
 
 func applyRuntime(cfg *xiaobot.Config, in runtimeInput) (xiaobot.Config, error) {
@@ -492,11 +630,21 @@ func applyRuntime(cfg *xiaobot.Config, in runtimeInput) (xiaobot.Config, error) 
 	if err != nil {
 		return xiaobot.Config{}, err
 	}
+	servers, err := normalizeMCP(in.MCPServers, cfg.MCPServers)
+	if err != nil {
+		return xiaobot.Config{}, err
+	}
+	answerTimeout, err := normalizeAnswerTimeout(in.AnswerTimeoutSec)
+	if err != nil {
+		return xiaobot.Config{}, err
+	}
 	out := *cfg
 	out.ContextMode = mode
 	out.ContextTurns = turns
 	out.ContextTTLSec = ttl
 	out.ThinkingMode = thinking
+	out.MCPServers = servers
+	out.AnswerTimeoutSec = answerTimeout
 	out.Normalize()
 	return out, nil
 }
@@ -585,7 +733,11 @@ func handleSetup(w http.ResponseWriter, r *http.Request) {
 	if current, err := xiaobot.NewConfigFromFile(cfgPath); err == nil {
 		existing = current
 	}
-	cfg := buildConfig(in, existing)
+	cfg, err := buildConfig(in, existing)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	cfgData, _ := json.MarshalIndent(cfg, "", "  ")
 	deviceData, _ := json.MarshalIndent(map[string]string{
 		"serial_number": strings.TrimSpace(in.SerialNumber),

@@ -44,7 +44,10 @@ func TestSubtleEqual(t *testing.T) {
 }
 
 func TestBuildConfigDefaults(t *testing.T) {
-	cfg := buildConfig(setupInput{Account: " u ", Password: "p", OpenAIKey: "k"}, nil)
+	cfg, err := buildConfig(setupInput{Account: " u ", Password: "p", OpenAIKey: "k"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if cfg.Hardware != "LX04" {
 		t.Fatalf("hardware = %q", cfg.Hardware)
 	}
@@ -64,7 +67,10 @@ func TestBuildConfigPreservesAdvancedFields(t *testing.T) {
 		GPTOptions: map[string]interface{}{"top_p": 0.9},
 		MusicPath:  "/music",
 	}
-	cfg := buildConfig(setupInput{Account: "a", Password: "p", ContextMode: "off", ThinkingMode: "max"}, existing)
+	cfg, err := buildConfig(setupInput{Account: "a", Password: "p", ContextMode: "off", ThinkingMode: "max"}, existing)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if cfg.GPTOptions["top_p"] != 0.9 || cfg.MusicPath != "/music" {
 		t.Fatalf("advanced fields lost: %+v", cfg)
 	}
@@ -296,4 +302,59 @@ func TestHandlePIN(t *testing.T) {
 	pinMu.Lock()
 	pinFailures, pinLockedAt = 0, time.Time{}
 	pinMu.Unlock()
+}
+
+func TestNormalizeMCPMasksAndRestoresHeaders(t *testing.T) {
+	existing := []xiaobot.MCPServer{{Name: "home", URL: "https://a/mcp", Headers: map[string]string{"Authorization": "Bearer old"}, TimeoutSec: 8}}
+	got, err := normalizeMCP([]mcpInput{{
+		Name: "home", URL: "https://a/mcp",
+		Headers:    map[string]string{"Authorization": maskedHeader, "X-Trace": "1"},
+		TimeoutSec: 8,
+	}}, existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Headers["Authorization"] != "Bearer old" || got[0].Headers["X-Trace"] != "1" {
+		t.Fatalf("headers not restored: %+v", got)
+	}
+	if masked := maskMCP(got); masked[0].Headers["Authorization"] != maskedHeader || masked[0].Headers["X-Trace"] != maskedHeader {
+		t.Fatalf("mask failed: %+v", masked)
+	}
+}
+
+func TestNormalizeMCPRejectsBadInput(t *testing.T) {
+	cases := [][]mcpInput{
+		{{Name: "a", URL: "ftp://example.com"}},
+		{{Name: "a", URL: "https://example.com", TimeoutSec: 90}},
+		{{Name: "a", URL: "https://a"}, {Name: "a", URL: "https://b"}},
+	}
+	for _, in := range cases {
+		if _, err := normalizeMCP(in, nil); err == nil {
+			t.Fatalf("accepted invalid input: %+v", in)
+		}
+	}
+	got, err := normalizeMCP([]mcpInput{{URL: "https://mcp.example.com/x"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Name != "mcp.example.com" || got[0].TimeoutSec != 8 {
+		t.Fatalf("defaults not applied: %+v", got)
+	}
+}
+
+func TestBuildConfigCarriesMCPAndTimeout(t *testing.T) {
+	cfg, err := buildConfig(setupInput{
+		Account: "a", Password: "p",
+		AnswerTimeoutSec: 45,
+		MCPServers:       []mcpInput{{Name: "home", URL: "https://example.com/mcp", TimeoutSec: 5}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AnswerTimeoutSec != 45 || len(cfg.MCPServers) != 1 || cfg.MCPServers[0].Name != "home" {
+		t.Fatalf("config lost mcp fields: %+v", cfg)
+	}
+	if _, err := buildConfig(setupInput{Account: "a", Password: "p", AnswerTimeoutSec: 5}, nil); err == nil {
+		t.Fatal("bad timeout accepted")
+	}
 }

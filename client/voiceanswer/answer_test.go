@@ -4,6 +4,7 @@ package voiceanswer
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -134,4 +135,79 @@ func TestReasoningContentSurvivesToolRound(t *testing.T) {
 		}
 	}
 	t.Fatalf("reasoning_content lost: %+v", second)
+}
+
+func TestExternalToolIsCalledAndResultReturned(t *testing.T) {
+	calls := 0
+	e := Engine{Model: "test", Now: func() time.Time { return time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC) }}
+	e.Tools = []ExternalTool{{
+		Name: "mcp__home__light_on",
+		Definition: openai.Tool{Type: "function", Function: openai.FunctionDef{
+			Name:       "mcp__home__light_on",
+			Parameters: map[string]any{"type": "object", "properties": map[string]any{}},
+		}},
+		Call: func(_ context.Context, args json.RawMessage) (string, bool, error) {
+			calls++
+			if !strings.Contains(string(args), "客厅") {
+				t.Fatalf("args lost: %s", args)
+			}
+			return "已开灯", false, nil
+		},
+	}}
+	round := 0
+	e.Chat = chatFunc(func(_ context.Context, r openai.ChatCompletionRequest) (*openai.ChatCompletionResponse, error) {
+		round++
+		if round == 1 {
+			if len(r.Tools) == 0 || r.Tools[len(r.Tools)-1].Function.Name != "mcp__home__light_on" {
+				t.Fatalf("tool not offered: %+v", r.Tools)
+			}
+			return &openai.ChatCompletionResponse{Choices: []openai.Choice{{Message: openai.ChatCompletionMessage{
+				Role:    "assistant",
+				Content: "",
+				ToolCalls: []openai.ToolCall{{ID: "c1", Type: "function", Function: openai.FunctionCall{
+					Name: "mcp__home__light_on", Arguments: `{"room":"客厅"}`,
+				}}},
+			}}}}, nil
+		}
+		if len(r.Messages) == 0 || r.Messages[len(r.Messages)-1].Role != "tool" || !strings.Contains(r.Messages[len(r.Messages)-1].Content, "已开灯") {
+			t.Fatal("tool result missing from messages")
+		}
+		return &openai.ChatCompletionResponse{Choices: []openai.Choice{{Message: openai.ChatCompletionMessage{Content: "灯已经开了"}}}}, nil
+	})
+	got, err := e.Answer(context.Background(), "帮我开客厅的灯", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || got.Text != "灯已经开了" {
+		t.Fatalf("calls=%d text=%q", calls, got.Text)
+	}
+}
+
+func TestExternalToolErrorIsReportedToModel(t *testing.T) {
+	e := Engine{Model: "test", Now: func() time.Time { return time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC) }}
+	e.Tools = []ExternalTool{{
+		Name:       "mcp__home__status",
+		Definition: openai.Tool{Type: "function", Function: openai.FunctionDef{Name: "mcp__home__status"}},
+		Call: func(context.Context, json.RawMessage) (string, bool, error) {
+			return "", false, context.DeadlineExceeded
+		},
+	}}
+	round := 0
+	e.Chat = chatFunc(func(_ context.Context, r openai.ChatCompletionRequest) (*openai.ChatCompletionResponse, error) {
+		round++
+		if round == 1 {
+			return &openai.ChatCompletionResponse{Choices: []openai.Choice{{Message: openai.ChatCompletionMessage{
+				Role:      "assistant",
+				ToolCalls: []openai.ToolCall{{ID: "c1", Function: openai.FunctionCall{Name: "mcp__home__status"}}},
+			}}}}, nil
+		}
+		last := r.Messages[len(r.Messages)-1]
+		if last.Role != "tool" || !strings.Contains(last.Content, "工具调用失败") {
+			t.Fatalf("error not surfaced: %+v", last)
+		}
+		return &openai.ChatCompletionResponse{Choices: []openai.Choice{{Message: openai.ChatCompletionMessage{Content: "暂时查不到"}}}}, nil
+	})
+	if _, err := e.Answer(context.Background(), "客厅灯的状态如何", nil); err != nil {
+		t.Fatal(err)
+	}
 }

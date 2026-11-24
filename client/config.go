@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,9 @@ type Config struct {
 	ContextTTLSec int    `json:"context_ttl_sec" toml:"context_ttl_sec"` // >=0, 0=never expire
 
 	ThinkingMode string `json:"thinking_mode" toml:"thinking_mode"` // off|low|high|max
+
+	AnswerTimeoutSec int         `json:"answer_timeout_sec" toml:"answer_timeout_sec"`       // 10..120, default 30
+	MCPServers       []MCPServer `json:"mcp_servers,omitempty" toml:"mcp_servers,omitempty"` // Streamable HTTP MCP endpoints
 
 	Keywords             []string `json:"keyword" toml:"keyword"`                             //自定义请求词列表	["请问"]
 	ChangePromptKeywords []string `json:"change_prompt_keyword" toml:"change_prompt_keyword"` //更改提示词触发列表	["更改提示词"]
@@ -126,6 +130,16 @@ func (c *Config) PostInit() error {
 }
 
 // Normalize applies bounded defaults for context and thinking options.
+// MCPServer describes one Streamable HTTP MCP endpoint. Disabled servers are
+// skipped at startup; headers are sent verbatim on every request.
+type MCPServer struct {
+	Name       string            `json:"name" toml:"name"`
+	URL        string            `json:"url" toml:"url"`
+	Headers    map[string]string `json:"headers,omitempty" toml:"headers,omitempty"`
+	TimeoutSec int               `json:"timeout_sec,omitempty" toml:"timeout_sec,omitempty"`
+	Disabled   bool              `json:"disabled,omitempty" toml:"disabled,omitempty"`
+}
+
 func (c *Config) Normalize() {
 	switch c.ContextMode {
 	case "off", "session", "speaker":
@@ -149,6 +163,68 @@ func (c *Config) Normalize() {
 	default:
 		c.ThinkingMode = "off"
 	}
+	if c.AnswerTimeoutSec == 0 {
+		c.AnswerTimeoutSec = 30
+	}
+	if c.AnswerTimeoutSec < 10 {
+		c.AnswerTimeoutSec = 10
+	}
+	if c.AnswerTimeoutSec > 120 {
+		c.AnswerTimeoutSec = 120
+	}
+	c.MCPServers = normalizeMCPServers(c.MCPServers)
+}
+
+// normalizeMCPServers drops unusable endpoints and fills safe defaults so the
+// agent never sends a request to an empty URL.
+func normalizeMCPServers(in []MCPServer) []MCPServer {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]MCPServer, 0, len(in))
+	seen := map[string]bool{}
+	for _, srv := range in {
+		srv.Name = strings.TrimSpace(srv.Name)
+		srv.URL = strings.TrimSpace(srv.URL)
+		if srv.URL == "" {
+			continue
+		}
+		if srv.Name == "" {
+			srv.Name = hostOf(srv.URL)
+		}
+		if srv.Name == "" {
+			continue
+		}
+		if seen[srv.Name] {
+			continue
+		}
+		seen[srv.Name] = true
+		if srv.TimeoutSec == 0 {
+			srv.TimeoutSec = 8
+		}
+		if srv.TimeoutSec < 1 {
+			srv.TimeoutSec = 1
+		}
+		if srv.TimeoutSec > 60 {
+			srv.TimeoutSec = 60
+		}
+		if len(srv.Headers) == 0 {
+			srv.Headers = nil
+		}
+		out = append(out, srv)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func hostOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // RequestOptions merges the configured thinking mode into the advanced

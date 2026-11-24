@@ -64,7 +64,7 @@ func (a *agent) onSpeak(text string) {
 	if a.pending != "" && strings.TrimSpace(text) == a.pending {
 		a.pending = ""
 		a.restore()
-		log.Print("DeepSeek speech received locally; audio restored")
+		log.Print("agent speech received locally; audio restored")
 	}
 }
 func (a *agent) onQuery(query string) {
@@ -97,9 +97,9 @@ func (a *agent) onQuery(query string) {
 	}
 	key := a.conv.key("")
 	history := a.conv.history(key, time.Now())
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(a.config.AnswerTimeoutSec)*time.Second)
 	a.cancel = cancel
-	log.Printf("route=deepseek query=%s", q)
+	log.Printf("route=agent query=%s", q)
 	go a.answer(ctx, generation, q, key, history)
 	// Bounded watchdog restores audio even if the network or native TTS stalls.
 	go func() {
@@ -147,7 +147,7 @@ func (a *agent) answer(ctx context.Context, generation int, query, key string, h
 	}
 	a.pending = text
 	a.mu.Unlock()
-	log.Printf("DeepSeek answer ready in %s: %s", time.Since(started).Round(time.Millisecond), text)
+	log.Printf("agent answer ready in %s: %s", time.Since(started).Round(time.Millisecond), text)
 	err = a.box.MiTTS(text)
 	a.mu.Lock()
 	if a.generation != generation {
@@ -220,9 +220,10 @@ func main() {
 		maxTokens = 8192
 	}
 	answerer := &voiceanswer.Engine{Chat: client, Search: deepseekweb.NewClient(cfg.OpenAIKey), Model: cfg.Bot, Prompt: cfg.Prompt, MaxTokens: maxTokens}
+	answerer.Tools = loadMCPTools(cfg)
 	conv := newConvStore(cfg.ContextMode, cfg.ContextTurns, time.Duration(cfg.ContextTTLSec)*time.Second)
 	a := &agent{gate: gate, box: box, client: client, config: cfg, answerer: answerer, conv: conv}
-	log.Printf("context=%s turns=%d ttl=%ds thinking=%s", cfg.ContextMode, cfg.ContextTurns, cfg.ContextTTLSec, cfg.ThinkingMode)
+	log.Printf("context=%s turns=%d ttl=%ds thinking=%s timeout=%ds tools=%d", cfg.ContextMode, cfg.ContextTurns, cfg.ContextTTLSec, cfg.ThinkingMode, cfg.AnswerTimeoutSec, len(answerer.Tools))
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 	go func() {

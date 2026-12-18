@@ -116,7 +116,6 @@ internal enum class SettingsSection {
     AUDIO_ROUTING,
     NAVIGATION_WHEEL,
     LOCATION,
-    LAUNCHER_BUBBLE,
     PERMISSIONS_AND_HELP,
     LANGUAGE,
 }
@@ -142,7 +141,6 @@ internal object SettingsInformationArchitecture {
         ),
         SettingsCategory.DIAGNOSTICS to setOf(SettingsSection.DIAGNOSTICS),
         SettingsCategory.ADVANCED to setOf(
-            SettingsSection.LAUNCHER_BUBBLE,
             SettingsSection.EXPERIMENTAL_DISPLAY,
             SettingsSection.ADVANCED_MEDIA,
         ),
@@ -445,21 +443,11 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         interfaceOverride = next
         return false
     }
-    private fun openOverlayPermission() {
-        val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-        if (runCatching { startActivity(intent) }.isFailure) {
-            android.widget.Toast.makeText(this, R.string.center_map_no_permission_screen, android.widget.Toast.LENGTH_LONG).show()
-        }
-    }
-
     override fun onStart() {
         super.onStart()
         iphoneQuestionAnswered = false
         // Results from the image picker and crop screens arrive before onResume.
         enforceInterfaceSize()
-        CenterMapOverlay.onDiPlayScreenShown()
-        LauncherBubble.attach(this)
-        LauncherBubble.onAppScreenShown()
     }
 
     override fun onStop() {
@@ -467,10 +455,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         stopStartupPhonePicker()
         startupHotspotCancelled = true
         super.onStop()
-        if (!isFinishing && !isChangingConfigurations) {
-            CenterMapOverlay.scheduleShow()
-            LauncherBubble.scheduleShow()
-        }
     }
 
     override fun onResume() {
@@ -2074,29 +2058,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 AirPlayPersistence.loadLocationReportingEnabled(this), save = ::onLocationReportingChanged)
             card.addView(label(getString(R.string.location_reporting_reconnects), 14, MUTED))
         }
-        // A launcher shortcut. Some head units' launchers list only their own cards, so a normally
-        // installed app never appears on the home screen; this app draws its own way back instead (#650).
-        filteredSection(content, SettingsSection.LAUNCHER_BUBBLE,
-            getString(R.string.settings_launcher_bubble), R.drawable.ic_dp_bubble) { card ->
-            toggle(card, getString(R.string.settings_launcher_bubble),
-                getString(R.string.settings_launcher_bubble_description),
-                AirPlayPersistence.loadLauncherBubble(this)) { enabled ->
-                AirPlayPersistence.saveLauncherBubble(this, enabled)
-                if (enabled && !LauncherBubble.permitted(this)) openOverlayPermission()
-                if (!enabled) LauncherBubble.hide()
-            }
-            if (AirPlayPersistence.loadLauncherBubble(this)) {
-                val sizes = LauncherBubbleLayout.sizePercents
-                choice(card, getString(R.string.settings_launcher_bubble_size),
-                    sizes.map { getString(R.string.percent_value, it) },
-                    sizes.indexOf(AirPlayPersistence.loadLauncherBubbleSize(this)), reconnects = false) {
-                    AirPlayPersistence.saveLauncherBubbleSize(this, sizes[it])
-                }
-                val overlay = LauncherBubble.permitted(this)
-                card.addView(label(if (overlay) getString(R.string.center_map_overlay_allowed)
-                    else getString(R.string.center_map_overlay_missing, packageName), 14, if (overlay) MUTED else WARNING))
-            }
-        }
         filteredSection(content, SettingsSection.PERMISSIONS_AND_HELP,
             getString(R.string.permissions_and_connection_help), R.drawable.ic_dp_permissions) { card ->
             card.addView(label(getString(R.string.nearby_devices_connects_your_iphone_microphone_enables_sir), 16, MUTED))
@@ -3680,17 +3641,8 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             if (!UsbAutoConfirmService.openSettings(this)) toast(getString(R.string.wheel_keys_no_settings))
         }, matchButton(0, 56))
 
-        val overlayOn = CenterMapOverlay.permitted(this)
-        body.addView(button(if (overlayOn) getString(R.string.center_map_overlay_allowed) else getString(R.string.btn_open_overlay_setting), false) {
-            openOverlayPermission()
-        }, matchButton(10, 56))
-
         UsbPermissionSetup.snapshot(this).forEach { (permission, granted) ->
-            val title = getString(when (permission) {
-                UsbPermissionSetup.Permission.ACCESSIBILITY -> R.string.usb_auto_confirm_title
-                UsbPermissionSetup.Permission.USAGE -> R.string.center_map_auto_hide
-                UsbPermissionSetup.Permission.OVERLAY -> R.string.btn_open_overlay_setting
-            })
+            val title = getString(R.string.usb_auto_confirm_title)
             body.addView(label("$title: ${getString(if (granted) R.string.permission_enabled_ready else R.string.permission_not_enabled)}", 14, if (granted) MUTED else WARNING))
         }
         val adbCmd = UsbPermissionSetup.manualCommand(packageName)

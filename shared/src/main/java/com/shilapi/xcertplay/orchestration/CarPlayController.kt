@@ -48,7 +48,6 @@ import com.shilapi.xcertplay.network.ExistingWifiManager
 import com.shilapi.xcertplay.network.HotspotAddressPolicy
 import com.shilapi.xcertplay.network.HotspotAddressRecovery
 import com.shilapi.xcertplay.network.WifiP2pGroupManager
-import com.shilapi.xcertplay.network.WifiScanPause
 import com.shilapi.xcertplay.network.WirelessHotspotInfo
 import com.shilapi.xcertplay.network.WirelessHotspotBackend
 import com.shilapi.xcertplay.network.WirelessHotspotManager
@@ -201,7 +200,6 @@ class CarPlayController(
         require(!config.locationReportingEnabled || locationProvider != null) {
             "A location provider is required when location reporting is enabled"
         }
-        WifiScanPause.restoreIfNeeded(context.applicationContext)
     }
 
     private enum class Phase { IDLE, MFI, WIRELESS, IPHONE, REENUMERATION, DATAPATHS, CONTROL }
@@ -289,7 +287,6 @@ class CarPlayController(
     @Volatile private var wifiStationWatch: com.shilapi.xcertplay.network.WifiStationWatch? = null
 
     @Volatile private var hotspot: WirelessHotspotManager? = null
-    @Volatile private var wifiScanPause: WifiScanPause? = null
     @Volatile private var bonjour: CarPlayBonjour? = null
     private val wirelessResourceLock = Any()
     private val wirelessFailureReported = AtomicBoolean(false)
@@ -698,8 +695,6 @@ class CarPlayController(
                 try {
                     if (config.transport == CarPlayTransport.WIRELESS) {
                         closeBestEffort("wireless stack") { closeWirelessStack(service) }
-                        closeBestEffort("Wi-Fi scan pause") { wifiScanPause?.close() }
-                        wifiScanPause = null
                     } else {
                         closeBestEffort("CSM") { csm?.close() }
                         csm = null
@@ -1231,7 +1226,6 @@ class CarPlayController(
             if (isStaleWirelessRun(generation)) {
                 return
             }
-            pauseWifiScans(hotspotInfo.backend)
             val startedHotspot = hotspot
             wirelessConnectionProof.begin(generation) {
                 if (!isStaleWirelessRun(generation)) startedHotspot?.onCarPlayConfirmed()
@@ -2688,47 +2682,6 @@ class CarPlayController(
 
     private fun isStaleWirelessRun(generation: Int): Boolean =
         closed || phase != Phase.WIRELESS || generation != wirelessGeneration.get() || wirelessFailureReported.get()
-
-    // Kept across reconnects within this controller: resuming between attempts would start a scan.
-    // close() sets [closed] under this lock, so a lease is either taken first and released by
-    // close, or never taken.
-    private fun pauseWifiScans(backend: WirelessHotspotBackend) {
-        // Read outside the lock: these are binder calls to the Wi-Fi service, and close() waits on the lock.
-        val client = if (backend == WirelessHotspotBackend.MANUAL_HOTSPOT) wifiClientState() else null
-        pauseWifiScans(backend, client)
-    }
-
-    private fun pauseWifiScans(backend: WirelessHotspotBackend, client: Pair<Boolean, android.net.wifi.SupplicantState?>?) =
-        synchronized(wirelessResourceLock) {
-            val clientSearching = client != null && WifiScanPause.clientSearching(client.first, client.second)
-            if (client != null && wifiScanPause == null) {
-                debugLog("Wi-Fi client beside the car hotspot: enabled=${client.first} state=${client.second} " +
-                    "searching=$clientSearching")
-            }
-            if (closed || !WifiScanPause.eligible(backend, clientSearchingBesideHotspot = clientSearching)) return@synchronized
-            // Settings → Connection lets a driver keep the car's automatic joining, e.g. for the phone's hotspot (#755).
-            if (!appContext.getSharedPreferences("xcertplay_airplay", android.content.Context.MODE_PRIVATE)
-                    .getBoolean("wifi_direct_scan_pause", true)) {
-                if (wifiScanPause == null) debugLog("Wi-Fi scan pause off in Settings; the car keeps searching and joining networks")
-                return@synchronized
-            }
-            if (clientSearching && wifiScanPause == null) debugLog("Wi-Fi client is on and searching beside the car hotspot; pausing its search")
-            (wifiScanPause ?: WifiScanPause(appContext, ::debugLog).also { wifiScanPause = it }).pause()
-        }
-
-    /**
-     * The car's Wi-Fi client (station): whether it is on, and its supplicant state. Most units turn it off
-     * while their hotspot runs; [WifiScanPause.clientSearching] decides from these whether it searches.
-     */
-    @Suppress("DEPRECATION") // connectionInfo: the supplicant state is not hidden without location access.
-    private fun wifiClientState(): Pair<Boolean, android.net.wifi.SupplicantState?>? = try {
-        val wifi = appContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
-        wifi?.let { it.isWifiEnabled to it.connectionInfo?.supplicantState }
-    } catch (error: Exception) {
-        // A vendor Wi-Fi service that throws must not fail the CarPlay start: the pause is optional.
-        debugLog("Wi-Fi client state unreadable beside the car hotspot: ${error.javaClass.simpleName}")
-        null
-    }
 
     private fun selectWirelessBluetoothDevice(adapter: BluetoothAdapter): BluetoothDevice {
         val bonded = adapter.bondedDevices.orEmpty()

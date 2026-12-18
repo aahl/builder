@@ -24,7 +24,6 @@ import com.shilapi.xcertplay.airplay.MicrophoneConfig
 import com.shilapi.xcertplay.airplay.VideoCodec
 import com.shilapi.xcertplay.airplay.toHexString
 import com.shilapi.xcertplay.compat.AudioFocusRequestCompat
-import com.shilapi.xcertplay.hud.BydBluetoothSuspend
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
@@ -250,7 +249,6 @@ class AndroidMediaSink(
     // Each downlink publishes its own reference; a mic must match that stream and sample rate.
     private val callEchoReferences = ConcurrentHashMap<AudioStreamId, EchoReference>()
     private val appContext = context?.applicationContext
-    private val ambientSinkToken = AmbientMusicController.openSink(appContext, onAudioDiagnostic)
     private val audioManager = appContext?.getSystemService(AudioManager::class.java)
     private val audioFocusCoordinator = AudioFocusCoordinator(
         appContext,
@@ -650,8 +648,7 @@ class AndroidMediaSink(
      * #1214). The car's phone audio state needs the call mode, so it overrides the driver's choice.
      */
     private fun callPlaysAsMedia(): Boolean =
-        (appContext != null && BydBluetoothSuspend.isSuspendedByUs(appContext)) ||
-            (runCatching(callMediaOutput).getOrDefault(false) && !PhoneAudioRoute.carPlayCallsUseCarAudio())
+        runCatching(callMediaOutput).getOrDefault(false) && !PhoneAudioRoute.carPlayCallsUseCarAudio()
 
     private fun enterCommunicationMode(id: AudioStreamId) {
         val manager = audioManager ?: return
@@ -722,7 +719,6 @@ class AndroidMediaSink(
     }
 
     fun close() {
-        AmbientMusicController.closeSink(ambientSinkToken)
         synchronized(videoOwnershipLock) {
             videoClosed = true
             videoDecoders.entries.toList().forEach { (type, decoder) -> retire(type, decoder) }
@@ -812,7 +808,6 @@ class AndroidMediaSink(
             navigationStreamType,
             mediaBufferMillis,
             onAudioDiagnostic,
-            ambientSinkToken,
             speakerphoneCall = format.audioType == "telephony" && callPlaysAsMedia(),
             echoReference = echoReference,
             voiceFilter = callVoiceFilter && format.audioType == TELEPHONY_AUDIO_TYPE,
@@ -1849,7 +1844,6 @@ private class AudioRenderer(
     private val navigationStreamType: Int,
     private val mediaBufferMillis: Int,
     private val report: (String) -> Unit,
-    private val ambientSinkToken: Long,
     private val speakerphoneCall: Boolean = false,
     /** Receives the played call audio so the call microphone can cancel its echo. */
     private val echoReference: EchoReference? = null,
@@ -1917,11 +1911,6 @@ private class AudioRenderer(
     private val maxArrivalGapMs = AtomicLong()
     private val frameBytes = if (format.channels >= 2) 4 else 2
     private var totalWrittenFrames = 0L
-    private val ambientMedia = AmbientMusicActivityPolicy.acceptsAudio(format.audioType, format.payloadType)
-    private var ambientEnvelope = AmbientMusicEnvelope()
-    private val ambientBass = AmbientMusicBassAnalyzer(format.sampleRate, pcmChannels)
-    private val ambientBands = AmbientMusicBandAnalyzer(format.sampleRate, pcmChannels)
-    @Volatile private var ambientRendererToken = 0L
     private var writtenFramesThisWindow = 0L
     private var writeErrorsThisWindow = 0
     private var lastWriteErrorCode: Int? = null
@@ -2014,7 +2003,6 @@ private class AudioRenderer(
     }
 
     override fun close() {
-        AmbientMusicController.closeRenderer(ambientRendererToken)
         running = false
         // Drop packets queued for this track. They belong to the song playing
         // before a skip or pause. Nothing replays them: the worker stops
@@ -2209,10 +2197,6 @@ private class AudioRenderer(
             }
         }
         applyNavigationAttenuation()
-        // A rebuild passes the lamps on itself, once it knows which track stays; see reopenAmbient().
-        if (ambientMedia && !rebuildPending) {
-            ambientRendererToken = AmbientMusicController.openRenderer(ambientSinkToken, ambientEnvelope) { ambientPlayback(built) }
-        }
         diagnosticStage = "track-attributes"
         trackAttributes = audioTrackAttributesForFocus(built, attributes)
         diagnosticStage = "track-capacity"
@@ -2250,9 +2234,6 @@ private class AudioRenderer(
                 "focus=${if (audioFocusEnabled) "on" else "off"}",
         )
     }
-
-    private fun ambientPlayback(track: AudioTrack): Pair<Int, Boolean> =
-        track.playbackHeadPosition to (running && track.playState == AudioTrack.PLAYSTATE_PLAYING)
 
     /** 0 uses usage-based routing; 1–20 attempt legacy stream types supported by the head unit. */
     private fun channelOverride(channel: AudioChannel): Int = when (channel) {
@@ -2663,12 +2644,6 @@ private class AudioRenderer(
             trackStall?.clear()
             if (count < writeLength) partialWritesThisWindow++
             val framesWritten = count / frameBytes
-            if (ambientMedia && AmbientMusicController.wantsPcm(ambientRendererToken)) {
-                ambientEnvelope.append(totalWrittenFrames, framesWritten.toLong(),
-                    AmbientMusicEnvelope.pcmRms(data, offset + written, count),
-                    ambientBass.rms(data, offset + written, count),
-                    if (AmbientMusicController.wantsBands(ambientRendererToken)) ambientBands.analyze(data, offset + written, count) else null)
-            }
             written += count
             totalWrittenFrames += framesWritten
             writtenFramesThisWindow += framesWritten
@@ -2800,7 +2775,6 @@ private class AudioRenderer(
         }
         val rebuilt = track
         val recreated = rebuilt != null && rebuilt !== old
-        reopenAmbient(rebuilt ?: old)
         if (recreated) {
             audioFocusCoordinator.replace(old, rebuilt!!)
             runCatching { old.release() }
@@ -2809,19 +2783,6 @@ private class AudioRenderer(
         }
         awaitingRebuiltTrack = true
         runCatching { report(MediaAudioLines.rebuilt(recreated)) }
-    }
-
-    /**
-     * Worker, while rebuilding: [track], the new one or the kept one, counts its frames from zero, so the lamps follow
-     * it with an empty envelope. Skipped once close() or a newer stream has taken the lamps from this one.
-     */
-    private fun reopenAmbient(track: AudioTrack) {
-        if (!ambientMedia || !running) return
-        val envelope = AmbientMusicEnvelope()
-        val token = AmbientMusicController.reopenRenderer(ambientSinkToken, ambientRendererToken, envelope) { ambientPlayback(track) }
-        if (token == 0L) return
-        ambientRendererToken = token
-        ambientEnvelope = envelope
     }
 
     /** Worker: once per music stream, the volume it started with and, once it has settled, where it plays. */
@@ -3036,7 +2997,6 @@ private class AudioRenderer(
     @Synchronized
     private fun release() {
         NavigationPlayback.close(navigationPlaybackToken)
-        AmbientMusicController.closeRenderer(ambientRendererToken)
         abandonAudioFocus()
         val codec = codec
         this.codec = null

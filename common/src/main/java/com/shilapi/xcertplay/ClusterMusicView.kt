@@ -210,7 +210,6 @@ internal class ClusterMusicView(context: Context) : View(context) {
             val pixels = IntArray(24 * 24)
             try { sample.getPixels(pixels, 0, 24, 0, 0, 24, 24) }
             finally { if (sample !== artwork) sample.recycle() }
-            com.shilapi.xcertplay.media.AmbientAlbumPalette.dominantRgb(pixels)?.let { return it }
             var red = 0; var green = 0; var blue = 0; var count = 0
             for (pixel in pixels) if (Color.alpha(pixel) >= 128) {
                 red += Color.red(pixel); green += Color.green(pixel); blue += Color.blue(pixel); count++

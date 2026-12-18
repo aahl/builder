@@ -19,7 +19,6 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicBoolean
-import com.shilapi.xcertplay.telecom.PhoneAudioRoute
 
 /**
  * Captures one PCM microphone stream and sends it back to the phone as sealed CarPlay RTP.
@@ -51,8 +50,8 @@ internal class MicrophoneUplink(
     /** The pause before each new recorder that [recover] builds; its size is how many it builds per failure. */
     private val rebuildBackoffMillis: List<Long> = REBUILD_BACKOFF_MILLIS,
     private val geelyHeadUnit: () -> Boolean = { false },
-    /** Whether the car's phone audio state handles CarPlay calls; see [PhoneAudioRoute.carPlayCallsUseCarAudio]. */
-    private val carPhoneState: () -> Boolean = { PhoneAudioRoute.carPlayCallsUseCarAudio() },
+    /** Whether the car's phone audio state handles CarPlay calls. */
+    private val carPhoneState: () -> Boolean = { false },
     /** The audio mode a call's [MicrophoneCaptureCheck] reads; null when unknown. */
     private val audioMode: () -> Int? = { audioManager?.mode },
     /** The clock of a call's [MicrophoneCaptureCheck], so tests can run a recorder slower than real time. */

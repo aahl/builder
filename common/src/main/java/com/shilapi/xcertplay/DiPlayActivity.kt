@@ -3518,6 +3518,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         SetupGuide.features(generation).forEach { entry ->
             val before = card.childCount
             when (entry.feature) {
+                SetupGuide.Feature.CALL_KEYS -> Unit
                 SetupGuide.Feature.AUTO_CONNECT -> toggle(card, getString(R.string.connect_when_diplay_opens),
                     getString(R.string.default_connection_description), DiPlayPreferences.autoConnect(this)) {
                     DiPlayPreferences.saveAutoConnect(this, it)

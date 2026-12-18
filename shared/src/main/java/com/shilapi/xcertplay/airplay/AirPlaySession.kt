@@ -26,10 +26,6 @@ data class AirPlayDeviceInfo(
 
 /** Session lifecycle and command callbacks for the driver/UI layer. */
 interface AirPlaySessionListener {
-    /** Explicit, live opt-in. A negotiated video stream alone does not lift the ordinary body cap. */
-    fun allowsLargeVideoResources(session: AirPlaySession): Boolean = false
-    /** A bounded video body was discarded; no request ID can be decoded from its missing body. */
-    fun onVideoResourceRejected(session: AirPlaySession, streamId: Long, reason: String, bodyBytes: Int) {}
     fun onTcpAccepted(event: AirPlayTcpAccepted) {}
     fun onSessionActive(session: AirPlaySession) {}
     fun onSessionEnded(session: AirPlaySession) {}
@@ -40,10 +36,6 @@ interface AirPlaySessionListener {
     fun onDeviceInfo(session: AirPlaySession, info: AirPlayDeviceInfo) {}
     fun onHostUiRequested(session: AirPlaySession) {}
     fun onCommand(session: AirPlaySession, type: String, params: Map<String, Any?>) {}
-    /** Video in car: a playback message on a remote control session (X-Apple-StreamID). */
-    fun onRemoteControlMessage(session: AirPlaySession, streamId: Long, message: Map<String, Any?>) {}
-    /** Video in car: requestUI "videoplayback:", the iPhone asks the car to show its video player. */
-    fun onVideoPlaybackUiRequested(session: AirPlaySession) {}
     /** False when this listener drops "TRACE " lines: the session then skips building their hex dumps. */
     val wantsTrace: Boolean get() = true
     fun onDebugLog(message: String) {}
@@ -98,11 +90,9 @@ class AirPlaySession(
     internal val pairSetup = PairSetup(identity, pairings)
     internal val pairVerify = PairVerify(identity, pairings)
     internal var cipher: ControlCipher? = null
-    internal var controlBodyBudget = ControlBodyBudget.shared
     internal var encBuf = ByteArray(0)
     internal var deviceBtMac = ""
     internal val activeStreams = linkedSetOf<Int>()
-    @Volatile private var videoControlStreamIds: Set<Long> = emptySet()
 
     /** Counts the iPhone's cluster stream setups; 0 while no cluster stream is up. */
     @Volatile var clusterStream = 0
@@ -147,15 +137,6 @@ class AirPlaySession(
         get() = (socket.remoteSocketAddress as? InetSocketAddress)?.address
     val controllerId: String? get() = pairVerify.verifiedControllerId
     val sharedSecret: ByteArray? get() = pairVerify.shared?.copyOf()
-    val videoInCar: Boolean get() = config.videoInCar
-    private val videoPlaybackAvailability = VideoPlaybackAvailability { allowed ->
-        sendCommand(
-            linkedMapOf(
-                "type" to "setVideoPlaybackAllowed",
-                "params" to linkedMapOf("videoPlaybackAllowed" to allowed),
-            ),
-        )
-    }
 
     fun syncedNtp(): BigInteger = ntp.syncedNtp()
 
@@ -188,7 +169,6 @@ class AirPlaySession(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        videoControlStreamIds = emptySet()
         mainScreenToken = null
         clearClusterContent()
         safeClose(socket)
@@ -339,24 +319,6 @@ class AirPlaySession(
         sendCommandLocked(command)
     }
 
-    /**
-     * A message on a video in car remote control session, framed like the iPhone's own: POST /command
-     * with X-Apple-StreamID and {params: {data: bplist(message)}}.
-     */
-    fun sendRemoteControlMessage(streamId: Long, message: Map<String, Any?>): Boolean = synchronized(eventWriteLock) {
-        sendCommandLocked(
-            linkedMapOf("params" to linkedMapOf("data" to BplistCodec.encode(message))),
-            "X-Apple-StreamID: $streamId\r\n",
-        )
-    }
-
-    /**
-     * Video in car: retains whether video may play now and sends the latest value once SETUP has
-     * enabled video and the event channel is ready. An iPhone without the feature gets no command.
-     */
-    internal fun setVideoPlaybackAllowed(allowed: Boolean): VideoPlaybackDelivery =
-        videoPlaybackAvailability.setDesired(allowed)
-
     private fun sendCommandLocked(command: Map<String, Any?>, extraHeaders: String = ""): Boolean {
         val socket = eventSocket ?: return false
         val cipher = eventCipher ?: return false
@@ -497,10 +459,7 @@ class AirPlaySession(
         com.shilapi.xcertplay.network.TcpLiveness.configure(socket) { debugLog(it) }
         val input = BufferedInputStream(socket.getInputStream())
         val output = BufferedOutputStream(socket.getOutputStream())
-        val controlReader = ControlMessageReader(
-            ::videoResourceStreams, controlBodyBudget, log = { debugLog(it) },
-            allowsLargeVideoResources = { listener.allowsLargeVideoResources(this) },
-        )
+        val controlReader = ControlMessageReader(log = { debugLog(it) })
         val buffer = ByteArray(READ_CHUNK_BYTES)
         var closeReason = "session closed"
         try {
@@ -541,16 +500,11 @@ class AirPlaySession(
                             false,
                         )
                         trace {
-                            if (request.videoResource) "airplay video control rx stream=${request.headers["x-apple-streamid"]} bodyBytes=${request.body.size}"
-                            else "airplay control rx headers=${request.headers} " +
+                            "airplay control rx headers=${request.headers} " +
                                 "bodyHex=${request.body.toHex()}"
                         }
                         val response = try {
                             handle(request)
-                        } catch (error: OutOfMemoryError) {
-                            if (!request.videoResource) throw error
-                            debugLog("video resource rejected reason=heap_pressure")
-                            RtspMessage.Response(status = 200)
                         } catch (error: Exception) {
                             Log.e(
                                 TAG,
@@ -585,7 +539,7 @@ class AirPlaySession(
             if (!closed.get()) Log.e(TAG, "airplay $closeReason", error)
         } finally {
             controlReader.close()
-            debugLog("airplay control closing reason=$closeReason activeStreams=$activeStreams videoConfigured=${config.videoInCar} controlEncrypted=${cipher != null} videoStreams=$videoControlStreamIds")
+            debugLog("airplay control closing reason=$closeReason activeStreams=$activeStreams controlEncrypted=${cipher != null}")
             close()
         }
     }
@@ -652,10 +606,6 @@ class AirPlaySession(
                     "airplay /info features=${info["features"]} " +
                         "audioFormats=${(info["audioFormats"] as? List<*>)?.size ?: 0} " +
                         "audioLatencies=${(info["audioLatencies"] as? List<*>)?.size ?: 0}",
-                )
-                debugLog(
-                    "airplay /info videoInCar=${config.videoInCar} " +
-                        "videoPlaybackAllowed=${if (config.videoInCar) VideoInCar.allowed else "not-offered"}",
                 )
                 debugLog("airplay /info displays=${info["displays"]}")
                 RtspMessage.Response(
@@ -748,9 +698,6 @@ class AirPlaySession(
             response["keepAlivePort"] = openKeepAlive()
         }
         val features = setupEnabledFeatures(config, dict["features"] as? List<*>)
-        val videoPlaybackEnabled = VideoInCar.FEATURE in features
-        val videoDelivery = videoPlaybackAvailability.setFeatureEnabled(videoPlaybackEnabled)
-        debugLog("airplay video playback negotiated=$videoPlaybackEnabled availability=$videoDelivery")
         response["enabledFeatures"] = features
         return RtspMessage.Response(
             headers = mapOf("Content-Type" to PLIST_CONTENT_TYPE),
@@ -800,9 +747,6 @@ class AirPlaySession(
                     }
                 }
                 STREAM_TYPE_DATA -> {
-                    val uuid = (stream["clientTypeUUID"] as? String)?.uppercase()
-                    val videoControl = config.videoInCar && uuid in VideoInCar.REMOTE_CONTROL_UUIDS &&
-                        (stream["controlType"] as? Number)?.toInt() == 1
                     val streamResponse = media.onDataStream(this, stream)
                     debugLog(
                         "airplay data stream type=$type accepted=${streamResponse != null} " +
@@ -811,17 +755,6 @@ class AirPlaySession(
                     if (streamResponse != null) {
                         activeStreams.add(type)
                         result.add(streamResponse)
-                        val id = (streamResponse["streamID"] as? Number)?.toLong()
-                        if (videoControl && id != null && id > 2) {
-                            // The cap bounds the registry only. A stream is never refused for it: video would stop opening
-                            // until CarPlay reconnects. The iPhone tears each stream down by id; a leftover makes the oldest id go.
-                            val tracked = (videoControlStreamIds + id).toList()
-                            if (tracked.size > MAX_VIDEO_CONTROL_STREAMS) {
-                                debugLog("video resource stream forgotten id=${tracked.first()} reason=stream_limit")
-                            }
-                            videoControlStreamIds = tracked.takeLast(MAX_VIDEO_CONTROL_STREAMS).toSet()
-                            debugLog("video resource stream registered id=$id")
-                        }
                     }
                 }
                 else -> debugLog("airplay unsupported stream type=$type")
@@ -830,59 +763,20 @@ class AirPlaySession(
         return result
     }
 
-    private fun videoResourceStreams(): Set<Long> =
-        if (cipher != null && config.videoInCar) videoControlStreamIds else emptySet()
-
     private fun handleCommand(request: RtspMessage.Request): RtspMessage.Response {
-        val streamId = request.headers["x-apple-streamid"]?.toLongOrNull()
-        if (request.rejectionReason != null) {
-            debugLog("video resource rejected stream=$streamId bytes=${request.rejectedBodyBytes} reason=${request.rejectionReason}")
-            if (request.videoResource && streamId != null) {
-                listener.onVideoResourceRejected(this, streamId, request.rejectionReason, request.rejectedBodyBytes)
-            }
-            return RtspMessage.Response(status = 200)
-        }
-        // A large body that was admitted at the header can finish even if the setting changed during receipt.
-        val admittedLargeBody = request.videoResource && request.body.size > 1024 * 1024
-        val videoResource = RtspMessage.isCommandPath(request.path) && streamId in videoResourceStreams() &&
-            (admittedLargeBody || listener.allowsLargeVideoResources(this))
-        val decode: (ByteArray) -> Any? = if (videoResource) BplistCodec::decodeVideoResource else BplistCodec::decode
         val body = try {
-            asMap(if (videoResource && request.body.size > 1024 * 1024)
-                BplistCodec.decodeVideoResourceView(request.body) else decode(request.body)) ?: emptyMap()
+            asMap(BplistCodec.decode(request.body)) ?: emptyMap()
         } catch (_: Exception) {
-            if (videoResource) debugLog("video resource plist rejected stream=$streamId bytes=${request.body.size}")
             emptyMap<String, Any?>()
         }
         val type = string(body["type"])
         val params = asMap(body["params"]) ?: emptyMap()
         debugLog("airplay command type=$type keys=${params.keys.sorted()}")
-        val data = params["data"]
-        if (streamId != null && (data is ByteArray || data is BplistCodec.DataSlice)) {
-            runCatching { asMap(if (data is BplistCodec.DataSlice)
-                BplistCodec.decodeVideoResourceView(data) else decode(data as ByteArray)) }.getOrNull()?.let { message ->
-                val resourceData = (message["response"] as? Map<*, *>)?.get("FCUP_Response_Data")
-                val resourceReply = message["type"] == "unhandledURL" && message["kind"] == "response" &&
-                    (resourceData is ByteArray || resourceData is BplistCodec.DataSlice)
-                if (request.body.size <= 1024 * 1024 || (videoResource && resourceReply)) {
-                    listener.onRemoteControlMessage(this, streamId, message)
-                } else debugLog("video resource message rejected stream=$streamId reason=unexpected_type")
-            }
-            return RtspMessage.Response(status = 200)
-        }
-        if (request.body.size > 1024 * 1024) {
-            debugLog("video resource message rejected stream=$streamId reason=unexpected_envelope")
-            return RtspMessage.Response(status = 200)
-        }
         when (type) {
             "duckAudio" -> media.onAudioDuck(this, true)
             "unduckAudio" -> media.onAudioDuck(this, false)
         }
-        if (type == "requestUI" && string(params["url"]) == VideoInCar.UI_URL) {
-            listener.onVideoPlaybackUiRequested(this)
-        } else if (type == "requestUI") {
-            listener.onHostUiRequested(this)
-        }
+        if (type == "requestUI") listener.onHostUiRequested(this)
         listener.onCommand(this, type, params)
         return RtspMessage.Response(status = 200)
     }
@@ -894,9 +788,6 @@ class AirPlaySession(
             null
         }
         val types = teardownStreamTypes(decodedBody)
-        val tornDownIds = (((decodedBody as? Map<*, *>)?.get("streams") as? List<*>).orEmpty())
-            .mapNotNull { ((it as? Map<*, *>)?.get("streamID") as? Number)?.toLong() }.toSet()
-        videoControlStreamIds = if (types == null) emptySet() else videoControlStreamIds - tornDownIds
 
         debugLog(
             "airplay TEARDOWN types=${types ?: "all"} activeBefore=$activeStreams " +
@@ -959,8 +850,6 @@ class AirPlaySession(
     }
 
     private fun teardown() {
-        videoPlaybackAvailability.setEventReady(false)
-        videoPlaybackAvailability.setFeatureEnabled(false)
         ntp.close()
         safeClose(keepAliveSocket)
         keepAliveSocket = null
@@ -1008,8 +897,6 @@ class AirPlaySession(
             synchronized(eventWriteLock) {
                 sendPendingNightModeLocked()
             }
-            val videoDelivery = videoPlaybackAvailability.setEventReady(true)
-            debugLog("airplay video event ready availability=$videoDelivery")
             reapplyClusterContent()
             runEventRead(socket)
         } catch (error: Exception) {
@@ -1073,7 +960,6 @@ class AirPlaySession(
             }
         } finally {
             debugLog(StreamEndDiagnostics.eventConnectionClosed(endReason ?: "session closed"))
-            videoPlaybackAvailability.setEventReady(false)
             if (eventSocket === socket) eventSocket = null
             eventCipher = null
             safeClose(socket)
@@ -1103,7 +989,6 @@ class AirPlaySession(
         private val BUFFERED_AUDIO_METHODS = setOf("SETRATE", "SETRATEANCHORTIME", "GETANCHOR", "FLUSHBUFFERED")
 
         const val READ_CHUNK_BYTES = 16 * 1024
-        private const val MAX_VIDEO_CONTROL_STREAMS = 16
         const val ZOOM_DIRECTION_IN = 0
         const val ZOOM_DIRECTION_OUT = 1
         const val EVENT_READY_POLL_MILLIS = 25L
@@ -1140,7 +1025,6 @@ internal fun setupEnabledFeatures(config: AirPlayConfig, proposed: List<*>?): Li
     features.add("viewAreas")
     if (config.cluster != null) features.add("altScreen")
     if (config.main.useIphoneCornerMask && proposed.orEmpty().contains("cornerMasks")) features.add("cornerMasks")
-    if (config.videoInCar && proposed.orEmpty().contains(VideoInCar.FEATURE)) features.add(VideoInCar.FEATURE)
     if (config.bufferedAudioOutputEnabled && proposed.orEmpty().contains(MAIN_BUFFERED_FEATURE)) features.add(MAIN_BUFFERED_FEATURE)
     return features
 }

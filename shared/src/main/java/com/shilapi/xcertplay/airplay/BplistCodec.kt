@@ -12,25 +12,10 @@ object BplistCodec {
 
     fun decode(bytes: ByteArray): Any? = decode(bytes, MAX_PAYLOAD_BYTES)
 
-    /** Only for a negotiated video resource on the authenticated control channel. */
-    internal fun decodeVideoResource(bytes: ByteArray): Any? {
-        require(bytes.size <= VideoInCar.MAX_RESOURCE_COMMAND_BYTES) { "bplist: video response too large" }
-        return decode(bytes, minOf(bytes.size.toLong() + 64 * 1024, VideoInCar.MAX_RESOURCE_COMMAND_BYTES.toLong()))
-    }
-
     private fun decode(bytes: ByteArray, maxPayloadBytes: Long): Any? {
         val allowance = bytes.size.toLong() * WORK_PER_BYTE + WORK_BASE
         return decodeInput(Input(bytes), Limits(minOf(allowance, MAX_READS), minOf(allowance, maxPayloadBytes)))
     }
-
-    /** Two nested plists share the original wire bytes and one metadata/work budget. */
-    internal fun decodeVideoResourceView(bytes: ByteArray): Any? {
-        require(bytes.size <= VideoInCar.MAX_RESOURCE_COMMAND_BYTES) { "bplist: video response too large" }
-        return decodeInput(Input(bytes), Limits(MAX_READS, 64 * 1024, true))
-    }
-
-    internal fun decodeVideoResourceView(data: DataSlice): Any? =
-        decodeInput(Input(data.source, data.offset, data.size), data.limits)
 
     private fun decodeInput(bytes: Input, limits: Limits): Any? {
         require(bytes.size >= 40) { "bplist: too short" }
@@ -49,10 +34,6 @@ object BplistCodec {
         require(offsetTable in magic.size.toLong()..trailer.toLong() &&
             offsetTable + declaredObjects * offsetSize <= trailer) { "bplist: bad offset table" }
         val numObjects = declaredObjects.toInt()
-        if (limits.dataViews) {
-            limits.offsetEntries -= declaredObjects
-            require(limits.offsetEntries >= 0) { "bplist: nested offset budget exceeded" }
-        }
 
         val offsets = LongArray(numObjects)
         for (index in offsets.indices) {
@@ -198,11 +179,8 @@ object BplistCodec {
             )
             0x4 -> {
                 val count = readCount()
-                if (limits.dataViews) DataSlice(bytes.source, bytes.offset + position, count, limits)
-                else {
-                    charge(limits, count.toLong())
-                    bytes.copyOfRange(position, position + count)
-                }
+                charge(limits, count.toLong())
+                bytes.copyOfRange(position, position + count)
             }
             // UID (keyed archives): its integer value.
             0x8 -> {
@@ -337,7 +315,7 @@ object BplistCodec {
     /** Payload that is copied on every read of an object costs as much of the budget as it is long. */
     private fun charge(limits: Limits, size: Long) {
         // A short string costs one read like any object. Equal keys are stored once, so dictionaries read them often.
-        if (!limits.dataViews && size <= SMALL_PAYLOAD_BYTES) return
+        if (size <= SMALL_PAYLOAD_BYTES) return
         limits.payload -= size
         require(limits.payload >= 0) { "bplist: shared data is read more often than its size allows" }
     }
@@ -352,17 +330,8 @@ object BplistCodec {
         return value
     }
 
-    internal class Limits(var reads: Long, var payload: Long, val dataViews: Boolean = false,
-        var offsetEntries: Long = MAX_READS)
+    internal class Limits(var reads: Long, var payload: Long)
 
-    internal class DataSlice internal constructor(val source: ByteArray, val offset: Int, val size: Int,
-        internal val limits: Limits) {
-        init { require(offset >= 0 && size >= 0 && offset <= source.size - size) }
-        fun copySmallBytes(): ByteArray {
-            require(size <= 256 * 1024) { "bplist: large data must be spooled without copying" }
-            return source.copyOfRange(offset, offset + size)
-        }
-    }
 
     private class Input(val source: ByteArray, val offset: Int = 0, val size: Int = source.size - offset) {
         init { require(offset >= 0 && size >= 0 && offset <= source.size - size) }

@@ -437,12 +437,6 @@ internal object CarPlayMediaKeys {
     }
 
     private fun send(index: Int, source: String) {
-        // While the car's video player is on screen the wheel drives it: a CarPlay play/pause would
-        // make the iPhone end the video session.
-        if (CarPlayVideo.onMediaKey(index)) {
-            Log.i(TAG, "media key $source -> car video player $index")
-            return
-        }
         val sent = synchronized(this) { controller }?.sendMediaButton(index) ?: false
         Log.i(TAG, "media key $source -> CarPlay $index sent=$sent")
     }
@@ -461,7 +455,7 @@ internal object CarPlayMediaKeys {
      * iPhone by [seekHold]. Main thread.
      */
     private fun seek(index: Int, source: String, event: KeyEvent) =
-        seekHold.onKey(index, source, event, CarPlayVideo::onMediaKey) { synchronized(this) { controller } }
+        seekHold.onKey(index, source, event) { synchronized(this) { controller } }
 
     private fun noteMediaKey(message: String) {
         Log.i(TAG, message)

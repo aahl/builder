@@ -702,19 +702,6 @@ open class CarPlayHostActivity : ComponentActivity() {
         applyDisplaySize(size)
     }
 
-    // A size change waited for DiPlay's video player (#1180); checked again once the bars it hid are back.
-    private var videoPlayerHeldSize = false
-    private var videoPlayerSettling = false
-    private val recheckSizeAfterVideoPlayer = Runnable {
-        videoPlayerSettling = false
-        videoPlayerHeldSize = false
-        val view = videoView ?: return@Runnable
-        if (view.width > 0 && view.height > 0) {
-            appendLog("Video player closed; checking the window again at ${view.width}x${view.height}")
-            scheduleDisplaySize(view.width, view.height)
-        }
-    }
-
     private val textureListener = object : TextureView.SurfaceTextureListener {
         override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
             val existing = currentSurface
@@ -1199,13 +1186,6 @@ open class CarPlayHostActivity : ComponentActivity() {
         maybeStartCarPlay()
         applyFullscreenMode()
         if (systemBarsChanged) refreshDisplaySizeAfterLayout()
-        if (videoPlayerHeldSize) {
-            // The bars the video player hid come back about half a second after DiPlay does; until then the
-            // window still has the player's size. Check it once they are back.
-            videoPlayerSettling = true
-            mainHandler.removeCallbacks(recheckSizeAfterVideoPlayer)
-            mainHandler.postDelayed(recheckSizeAfterVideoPlayer, VIDEO_PLAYER_SETTLE_MILLIS)
-        }
         videoView?.post {
             val view = videoView ?: return@post
             if (view.width > 0 && view.height > 0) {
@@ -1348,9 +1328,6 @@ open class CarPlayHostActivity : ComponentActivity() {
         removeVideoSurfaceProbe()
         fallbackVideoView?.holder?.removeCallback(fallbackSurfaceCallback)
         mainHandler.removeCallbacks(applyDisplaySize)
-        mainHandler.removeCallbacks(recheckSizeAfterVideoPlayer)
-        videoPlayerSettling = false
-        videoPlayerHeldSize = false
         mainHandler.removeCallbacks(expireOldLogLines)
         mainHandler.removeCallbacks(pollConfiguration)
         videoSurfaceOwner.clear()
@@ -4450,7 +4427,6 @@ open class CarPlayHostActivity : ComponentActivity() {
             model = normalizedModel(),
             oemLabel = oemLabel,
             icons = listOf(loadAirPlayIcon()),
-            videoInCar = false,
             mainBufferedAudio = AirPlayPersistence.loadMainBufferedAudio(this),
             speechWithout8And16Khz = AirPlayPersistence.loadSpeechWithout8And16Khz(this),
             callAtCallRate = AirPlayPersistence.loadCallAtCallRate(this),
@@ -4889,8 +4865,6 @@ open class CarPlayHostActivity : ComponentActivity() {
         }
         displayDiagnosticAttempt = DisplayDiagnosticSnapshot.currentAttempt(this)
         controller = snapshot.controller
-        // The host that started the session closed its log; video lines now belong in this one.
-        if (snapshot.controller.videoListener === CarPlayVideo) attachVideoInCar(snapshot.controller)
         sink = snapshot.sink
         sessionDisplay = snapshot.display
         // The hotspot came up under the host that started this session; the menu keeps naming it.
@@ -5043,7 +5017,6 @@ open class CarPlayHostActivity : ComponentActivity() {
         controller = next
         resetSidePanel() // a new session starts without the side panel
         CarPlayMediaKeys.attach(this, next)
-        if (airPlayConfig.videoInCar) attachVideoInCar(next)
         val display = CarPlaySessionDisplay(
             airPlayConfig.main.widthPixels, airPlayConfig.main.heightPixels,
             displayRotation(), hideTopBar, hideBottomBar, effectiveSize.width, effectiveSize.height,
@@ -5137,9 +5110,6 @@ open class CarPlayHostActivity : ComponentActivity() {
             maybeStartCarPlay()
             return
         }
-        // The player covering the host now may close before the debounced apply runs; still check the window
-        // again once the bars it hid are back, or that apply reconnects at the player's size (#1180).
-        if (sessionDisplay != null && videoPlayerCoversHost()) videoPlayerHeldSize = true
         pendingDisplaySize = size
         // With a turning screen's square canvas nothing reconnects, so the turn need not wait for the size to settle.
         mainHandler.postDelayed(applyDisplaySize,
@@ -5166,18 +5136,6 @@ open class CarPlayHostActivity : ComponentActivity() {
             return
         }
         val previous = activeDisplaySize
-        if (display != null && previous != null && !menuOpen && !handshakeResetInProgress && videoPlayerOverHost()) {
-            // DiPlay's own video player hides the system bars, which grows this window behind it (#1180).
-            // The session size stays as it was, so the check after the player closes compares against it.
-            videoPlayerHeldSize = true
-            val message = "Display changed ${previous.width}x${previous.height} -> ${size.width}x${size.height} " +
-                "while DiPlay's video player is open; keeping CarPlay session canvas=${display.width}x${display.height} " +
-                "until DiPlay is back" + (layoutChange?.let { " ($it)" } ?: "")
-            appendLog(message)
-            Log.i(TAG, message)
-            videoView?.let { updateVideoLayout(it.width, it.height) }
-            return
-        }
         activeDisplaySize = size
         recordDetectedMaximum(size)
         updateResolutionMenu()
@@ -5219,15 +5177,6 @@ open class CarPlayHostActivity : ComponentActivity() {
             )
         }
     }
-
-    /**
-     * DiPlay's video player is open or opening over this screen, or DiPlay has just come back from it and the
-     * system bars the player hid have not returned yet. Size changes then wait instead of reconnecting (#1180).
-     */
-    private fun videoPlayerOverHost(): Boolean = videoPlayerSettling || videoPlayerCoversHost()
-
-    /** DiPlay's video player is open or opening, and this screen is not in front of it. */
-    private fun videoPlayerCoversHost(): Boolean = CarPlayVideo.playerOnScreen && !hostAppearanceResumed
 
     /**
      * Entering or leaving the head unit's split screen, or turning the screen with a square canvas, moves
@@ -6102,11 +6051,6 @@ open class CarPlayHostActivity : ComponentActivity() {
         }
     }
 
-    private fun attachVideoInCar(next: CarPlayController) {
-        val diagnosticLog = sessionLog
-        CarPlayVideo.attach(this, next) { AsyncDiagnosticLog.append(diagnosticLog, it) }
-    }
-
     private fun setStatus(stringId: Int) {
         val message = getString(stringId)
         val englishMessage = englishResources.getString(stringId)
@@ -6347,8 +6291,6 @@ open class CarPlayHostActivity : ComponentActivity() {
         private const val NO_PICTURE_RECHECK_MILLIS = 250L
         const val LOG_RETENTION_MILLIS = 5 * 60_000L
         const val DISPLAY_CHANGE_DEBOUNCE_MILLIS = 500L
-        /** After the video player closes, how long the bars it hid may take to come back (0.55 s in #1180). */
-        const val VIDEO_PLAYER_SETTLE_MILLIS = 1_500L
         const val CONFIGURATION_POLL_INTERVAL_MILLIS = 2_000L
         const val RECONNECT_DELAY_MILLIS = 2_000L
         const val IAP_TUNNEL_RECONNECT_DELAY_MILLIS = 15_000L

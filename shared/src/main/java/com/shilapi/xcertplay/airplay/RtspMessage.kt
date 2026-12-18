@@ -18,15 +18,8 @@ object RtspMessage {
         val protocol: String,
         val headers: Map<String, String>,
         val body: ByteArray,
-        val videoResource: Boolean = false,
-        val rejectedBodyBytes: Int = 0,
-        val rejectionReason: String? = null,
     ) : Closeable {
-        internal var bodyLease: Closeable? = null
-        override fun close() {
-            bodyLease?.close()
-            bodyLease = null
-        }
+        override fun close() = Unit
     }
 
     data class Response(

@@ -34,11 +34,6 @@ import com.shilapi.xcertplay.airplay.AirPlayMediaHandler
 import com.shilapi.xcertplay.airplay.AirPlaySession
 import com.shilapi.xcertplay.airplay.AirPlaySessionListener
 import com.shilapi.xcertplay.airplay.PairingStore
-import com.shilapi.xcertplay.airplay.VideoInCar
-import com.shilapi.xcertplay.airplay.VideoResourceFile
-import com.shilapi.xcertplay.airplay.VideoResourceStore
-import com.shilapi.xcertplay.airplay.spoolVideoResource
-import com.shilapi.xcertplay.airplay.VideoPlaybackDelivery
 import com.shilapi.xcertplay.iap2.session.Iap2Session
 import com.shilapi.xcertplay.mfi.Iap2MfiAuthenticationClient
 import com.shilapi.xcertplay.mfi.MfiAuthenticationClient
@@ -290,15 +285,8 @@ class CarPlayController(
     /** Told when an iAP2 Now Playing artwork transfer completes; may run on the link worker. */
     @Volatile var artworkListener: ((Int, ByteArray) -> Unit)? = null
 
-    /** Video in car; set before [start] to offer it to the iPhone (with AirPlayConfig.videoInCar). */
-    @Volatile var videoListener: CarPlayVideoListener? = null
-    @Volatile private var videoGate: VideoInCarGate? = null
     /** Android's own Wi-Fi station while a wired session runs (#1233). */
     @Volatile private var wifiStationWatch: com.shilapi.xcertplay.network.WifiStationWatch? = null
-
-    /** Answers the iPhone on a video in car remote control session; a network write, any thread. */
-    fun sendVideoMessage(streamId: Long, message: Map<String, Any?>): Boolean =
-        activeSession?.sendRemoteControlMessage(streamId, message) ?: false
 
     @Volatile private var hotspot: WirelessHotspotManager? = null
     @Volatile private var wifiScanPause: WifiScanPause? = null
@@ -397,14 +385,6 @@ class CarPlayController(
             wiredSessionActive = true
             wiredStartWatchdog?.sessionActive()
             if (currentCornerMask?.session !== session) currentCornerMask = null
-            val replacement = activeSession !== session
-            if (replacement) {
-                // The gear may have changed since /info.
-                if (videoListener != null) {
-                    val delivery = session.setVideoPlaybackAllowed(VideoInCar.allowed)
-                    debugLog("video in car session allowed=${VideoInCar.allowed} delivery=$delivery")
-                }
-            }
             activeSession = session
             debugLog(
                 "AirPlay session active controller=${session.controllerId ?: "unknown"} " +
@@ -418,7 +398,6 @@ class CarPlayController(
             if (activeSession === session) {
                 activeSession = null
                 synchronized(albumReplayLock) { initialArtworkReplay = null }
-                videoListener?.onVideoSessionEnded()
                 synchronized(playbackStatus) {
                     val wasPlaying = playbackStatus.playing
                     playbackStatus.clearAll()?.let { it to wasPlaying }
@@ -455,39 +434,6 @@ class CarPlayController(
                 )
             }.onFailure { debugLog("Car home screen could not open: ${it.javaClass.simpleName}") }
             uiListener?.onHostUiRequested(session)
-        }
-
-        override fun onRemoteControlMessage(session: AirPlaySession, streamId: Long, message: Map<String, Any?>) {
-            val receiver = videoListener
-            if (activeSession !== session || receiver == null) return
-            if (message["type"] == "unhandledURL") {
-                val response = message["response"] as? Map<*, *>
-                val id = (response?.get("FCUP_Response_RequestID") as? Number)?.toLong()
-                if (id == null || !receiver.claimVideoResourceResponse(streamId, id)) {
-                    debugLog("video resource response dropped stream=$streamId request=$id reason=not_pending")
-                    return
-                }
-            }
-            val next = spoolVideoResource(message) { VideoResourceStore.shared(appContext.cacheDir) }
-            if (next["type"] == "unhandledURL") {
-                val response = next["response"] as? Map<*, *>
-                val data = response?.get("FCUP_Response_Data")
-                val bytes = when (data) { is ByteArray -> data.size.toLong(); is VideoResourceFile -> data.length; else -> 0L }
-                debugLog("video resource response stream=$streamId request=${response?.get("FCUP_Response_RequestID")} status=${response?.get("FCUP_Response_StatusCode")} bytes=$bytes storage=${if (data is VideoResourceFile) "file" else "memory"}")
-            }
-            receiver.onVideoMessage(streamId, next)
-        }
-
-        override fun allowsLargeVideoResources(session: AirPlaySession): Boolean =
-            activeSession === session && videoListener?.usesIphoneNetworkForVideo() == true
-
-        override fun onVideoResourceRejected(session: AirPlaySession, streamId: Long, reason: String, bodyBytes: Int) {
-            if (activeSession === session) videoListener?.onVideoResourceRejected(streamId, reason, bodyBytes)
-        }
-
-        override fun onVideoPlaybackUiRequested(session: AirPlaySession) {
-            debugLog("CarPlay requested the car's video player")
-            if (activeSession === session) videoListener?.onVideoUiRequested()
         }
 
         override fun onCommand(session: AirPlaySession, type: String, params: Map<String, Any?>) {
@@ -550,23 +496,6 @@ class CarPlayController(
         if (config.transport == CarPlayTransport.WIRED && wifiStationWatch == null) {
             wifiStationWatch = com.shilapi.xcertplay.network.WifiStationWatch(appContext) { connectionDiagnostic(it) }
                 .also { it.start() }
-        }
-        videoListener?.let { listener ->
-            videoGate = VideoInCarGate(
-                readParked = listener::readParked,
-                onChanged = { allowed ->
-                    val delivery = activeSession?.setVideoPlaybackAllowed(allowed)
-                        ?: VideoPlaybackDelivery.QUEUED
-                    debugLog("video in car allowed=$allowed delivery=$delivery")
-                    listener.onVideoAllowedChanged(allowed)
-                },
-                onObserved = { parked, reason ->
-                    debugLog(VideoInCarDiagnostics.gearLine(parked, reason))
-                    runCatching { listener.onGearObserved(parked) }
-                        .onFailure { Log.w(IphoneCarPlayConfiguration.TAG, "gear observer failed", it) }
-                },
-                unreadableReason = listener::gearUnreadableReason,
-            ).also { it.start() }
         }
         if (config.transport == CarPlayTransport.WIRED) {
             permissionCloseable = iphoneHost.registerPermissionReceiver(::onIphonePermission)
@@ -768,7 +697,6 @@ class CarPlayController(
         closeSetupStep("manual hotspot") { (hotspot as? ManualHotspotManager)?.close() }
         val teardownStarted = System.nanoTime()
         connectionDiagnostic("teardown begin transport=${config.transport}")
-        closeSetupStep("video gate") { videoGate?.close() }
         closeSetupStep("Wi-Fi station watch") {
             wifiStationWatch?.close()
             wifiStationWatch = null
@@ -1844,19 +1772,6 @@ class CarPlayController(
                 sessionListener.onDebugLog(message)
             }
 
-            // Passed on explicitly: without these the car's video player never opened over Wi-Fi.
-            override fun allowsLargeVideoResources(session: AirPlaySession): Boolean =
-                !isStaleWirelessRun(generation) && sessionListener.allowsLargeVideoResources(session)
-
-            override fun onVideoResourceRejected(session: AirPlaySession, streamId: Long, reason: String, bodyBytes: Int) {
-                if (!isStaleWirelessRun(generation)) sessionListener.onVideoResourceRejected(session, streamId, reason, bodyBytes)
-            }
-
-            override fun onRemoteControlMessage(session: AirPlaySession, streamId: Long, message: Map<String, Any?>) =
-                sessionListener.onRemoteControlMessage(session, streamId, message)
-
-            override fun onVideoPlaybackUiRequested(session: AirPlaySession) =
-                sessionListener.onVideoPlaybackUiRequested(session)
         }
 
     private fun onWirelessTunnelReady(generation: Int) {

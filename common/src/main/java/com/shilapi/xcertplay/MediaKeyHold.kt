@@ -101,17 +101,13 @@ internal class MediaSeekHold(
 
     /**
      * A long-press key's event with the long-press seek setting on: [index] is
-     * [CarPlayMediaButton.FAST_FORWARD] or [CarPlayMediaButton.REWIND], [skip] the tap that the car's video
-     * player gets instead ([carVideo] true when it took it), and [controller] the CarPlay connection.
+     * [CarPlayMediaButton.FAST_FORWARD] or [CarPlayMediaButton.REWIND], and [controller] the CarPlay connection.
      */
-    fun onKey(index: Int, source: String, event: KeyEvent, carVideo: (Int) -> Boolean, controller: () -> CarPlayController?) {
-        val skip = if (index == CarPlayMediaButton.FAST_FORWARD) CarPlayMediaButton.NEXT else CarPlayMediaButton.PREVIOUS
+    fun onKey(index: Int, source: String, event: KeyEvent, controller: () -> CarPlayController?) {
         when {
             event.action == KeyEvent.ACTION_UP -> up(index, source)
             event.action != KeyEvent.ACTION_DOWN -> Unit
             event.repeatCount > 0 -> repeated(index)
-            // The car's video player skips for a long press as for next and previous; the iPhone is not asked.
-            carVideo(skip) -> note("media key $source -> car video player $skip")
             else -> {
                 val active = controller()
                 when {

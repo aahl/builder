@@ -309,7 +309,6 @@ internal object CarPlayMediaKeys {
             isActive = true
         }
         Log.i(TAG, "display-only session active (car Bluetooth audio)")
-        WheelKeyLog.note("display-only session active (car Bluetooth audio)")
     }
 
     private fun dropSessionLocked() {
@@ -357,7 +356,6 @@ internal object CarPlayMediaKeys {
             isActive = true
         }
         Log.i(TAG, "media keys active focusDisabled=$focusDisabled focusGranted=$granted")
-        WheelKeyLog.note("media keys active focusDisabled=$focusDisabled focusGranted=$granted")
     }
 
     private fun forwardGrantedFocusLocked() {
@@ -394,7 +392,6 @@ internal object CarPlayMediaKeys {
         }
         if (!current) return
         Log.i(TAG, "audio focus change=$change")
-        WheelKeyLog.note("media keys audio focus change=$change")
         // Resolve the matching sink and invoke it outside the media-key monitor. An abandoned
         // request must never mute a newer controller, and these owners must not nest locks.
         val background = CarPlayBackgroundSession.snapshot()
@@ -451,23 +448,19 @@ internal object CarPlayMediaKeys {
         // make the iPhone end the video session.
         if (CarPlayVideo.onMediaKey(index)) {
             Log.i(TAG, "media key $source -> car video player $index")
-            WheelKeyLog.note("media key $source -> car video player $index")
             return
         }
         val sent = synchronized(this) { controller }?.sendMediaButton(index) ?: false
         Log.i(TAG, "media key $source -> CarPlay $index sent=$sent")
-        WheelKeyLog.note("media key $source -> CarPlay $index sent=$sent")
     }
 
     private fun notUsed(source: String) {
         Log.i(TAG, "media key $source not used by CarPlay")
-        WheelKeyLog.noteAwaitingRelease("media $source", "media key $source not used by CarPlay")
     }
 
     /** [timing] goes on the key's "not used" line: when its release came after its downTime (#1190). */
     private fun notUsedReleased(source: String, timing: String) {
         Log.i(TAG, "media key $source not used by CarPlay$timing")
-        WheelKeyLog.released("media $source", timing)
     }
 
     /**
@@ -479,7 +472,6 @@ internal object CarPlayMediaKeys {
 
     private fun noteMediaKey(message: String) {
         Log.i(TAG, message)
-        WheelKeyLog.note(message)
     }
 
     /** A steering-wheel media key captured outside the Android key stream (Geely/Lynk). */
@@ -512,7 +504,6 @@ internal object CarPlayMediaKeys {
 
     private fun leftToCar(source: String) {
         Log.i(TAG, "media key $source reached the display-only session; left to the car")
-        WheelKeyLog.note("media key $source reached the display-only session; left to the car")
     }
 
     /** Whether [next] changes what the media session's metadata shows; position and play state do not. */

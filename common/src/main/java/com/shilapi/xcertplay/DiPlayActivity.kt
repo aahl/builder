@@ -153,7 +153,6 @@ internal object SettingsInformationArchitecture {
         SettingsCategory.NAVIGATION to setOf(SettingsSection.LOCATION, SettingsSection.BYD_NAVIGATION),
         SettingsCategory.VEHICLE to setOf(
             SettingsSection.CARPLAY_CONTROLS,
-            SettingsSection.WHEEL_KEYS,
             SettingsSection.CAR_BUTTON,
         ),
         SettingsCategory.DIAGNOSTICS to setOf(SettingsSection.DIAGNOSTICS),
@@ -162,7 +161,6 @@ internal object SettingsInformationArchitecture {
             SettingsSection.LAUNCHER_BUBBLE,
             SettingsSection.EXPERIMENTAL_DISPLAY,
             SettingsSection.ADVANCED_MEDIA,
-            SettingsSection.NAVIGATION_WHEEL,
         ),
     )
 }
@@ -177,9 +175,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     private var appearanceUpdatesResumed = false
     private var appearanceRenderPending = false
     private var appearanceButtonFocusPending = false
-    private var windowLearning: WindowKeyLearning? = null
-    private val windowLearningPresses = WheelKeyPresses()
-    private val endWindowLearning = Runnable { cancelKeyLearning() }
     private var page = "home"
     private var settingsCategory = SettingsCategory.OVERVIEW
     private var connectionSettingsReturnCategory: SettingsCategory? = null
@@ -235,7 +230,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     private var settingsRailScroll: ScrollView? = null
     private var reconnectBar: View? = null
     /** What the wheel key service card shows: whether the service runs, and whether a restart is offered or under way. */
-    private var renderedWheelKeyService: Triple<Boolean, Boolean, Boolean>? = null
     private var readinessCard: LinearLayout? = null
     private var searchIndexSink: MutableList<String>? = null
     private var settingsSearchBox: EditText? = null
@@ -321,7 +315,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         connect(notificationTransport)
     }
     private val tick = object : Runnable {
-        override fun run() { refreshStatus(); refreshWheelKeyService(); handler.postDelayed(this, 1000) }
+        override fun run() { refreshStatus(); handler.postDelayed(this, 1000) }
     }
     private val appearancePoll = object : Runnable {
         override fun run() {
@@ -548,7 +542,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
 
     override fun onResume() {
         super.onResume()
-        WheelKeyService.restoreIfNeeded(this)
         applyFullscreenMode()
         // Returning from another activity can bring the head unit's own density back.
         if (enforceInterfaceSize()) render()
@@ -574,18 +567,10 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         if (initialLaunch) {
             initialLaunch = false
             startCarHotspotOnLaunch()
-            // Held for a few seconds at most, and only on a car that proved to need the restart.
-            val held = page == "home" && WheelKeyServiceReset.restartAfterBoot(this, ::homeInFront, ::connectAfterHold)
-            if (!held) connectOnLaunch()
         }
         askCoveredQuestionAgain()
     }
     // In the seconds since the launch the driver may have opened another page or app, which CarPlay must not cover.
-    private fun homeInFront() = !isFinishing && page == "home" &&
-        lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-    private fun connectAfterHold() {
-        if (homeInFront()) connectOnLaunch()
-    }
     private fun connectOnLaunch() {
         if (!isFinishing && !isDestroyed && setupError == null && !CarPlayBackgroundSession.hasSession() &&
             !restoredAutomaticQuestion &&
@@ -598,7 +583,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         appearanceObserverRemoval?.invoke()
         appearanceObserverRemoval = null
         handler.removeCallbacks(appearancePoll)
-        cancelKeyLearning()
         pausedForAdbSwitchChange = adbSwitchChangePending
         handler.removeCallbacks(tick)
         super.onPause()
@@ -614,7 +598,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         handler.removeCallbacks(appearancePoll)
         hotspotJoinControls?.close()
         cancelUsbPermissionSetup()
-        cancelKeyLearning()
         stopBackupServer()
         handler.removeCallbacks(automaticVehicleValidation)
         adbCheckGeneration++
@@ -729,7 +712,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         if (page != "settings") clearSettingsSearchState()
         status = null; homeLastProblem = null; connectButton = null; disconnectButton = null; lastRunning = null; carButtonCard = null
         reconnectBar = null
-        renderedWheelKeyService = null
         readinessCard = null
         exportButton = null
         wifiChannelScanButton = null
@@ -1784,8 +1766,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             })
             toggle(card, getString(R.string.right_hand_drive), getString(R.string.place_carplay_s_controls_closer_to_the_driver), AirPlayPersistence.loadRightHandDrive(this)) { AirPlayPersistence.saveRightHandDrive(this, it); markReconnectNeeded() }
         }
-        filteredSection(content, SettingsSection.WHEEL_KEYS,
-            getString(R.string.settings_wheel_keys), R.drawable.ic_dp_controls, ::wheelKeysSettings)
         filteredSection(content, SettingsSection.CONNECTION_SETUP,
             getString(R.string.connection_setup), R.drawable.ic_dp_connection) { card ->
             card.addView(label(getString(R.string.choose_how_to_connect_follow_the_setup_steps_and_save_your), 16, MUTED))
@@ -2120,11 +2100,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 BydOutputSettings.phoneAudioRouteApps(this)) {
                 BydOutputSettings.setPhoneAudioRouteApps(this, it)
                 PhoneAudioRoute.settingsChanged(this)
-                // The watcher for other apps' calls needs DiPlay running outside a CarPlay session too, which
-                // the accessibility service provides.
-                if (it && !WheelKeyService.connected()) {
-                    Thread({ WheelKeyService.enableOverAdb(this) }, "diplay-phone-audio-enable").start()
-                }
             }
             audioFocusControls(card)
             if (resources.getBoolean(R.bool.config_advanced_audio_channel_mapping)) {
@@ -2217,10 +2192,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             musicBufferChoice(card, wireless = false)
             toggle(card, getString(R.string.settings_call_speakerphone), getString(R.string.settings_call_speakerphone_description),
                 AirPlayPersistence.loadCallSpeakerphone(this)) { AirPlayPersistence.saveCallSpeakerphone(this, it) }
-        }
-        filteredSection(content, SettingsSection.NAVIGATION_WHEEL,
-            getString(R.string.settings_navigation_wheel_volume), R.drawable.ic_dp_audio) { card ->
-            navigationWheelControls(card)
         }
         filteredSection(content, SettingsSection.LOCATION,
             getString(R.string.location), R.drawable.ic_dp_navigation) { card ->
@@ -4499,351 +4470,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             .show()
     }
 
-    /** Optional guidance-volume routing through the existing wheel service. */
-    private fun navigationWheelControls(card: LinearLayout) {
-        toggle(card, getString(R.string.settings_navigation_wheel_volume), getString(R.string.settings_navigation_wheel_volume_description),
-            NavigationWheelSettings.enabled(this)) {
-            NavigationWheelSettings.setEnabled(this, it)
-            render()
-        }
-        if (!NavigationWheelSettings.enabled(this)) return
-        renderedWheelKeyService = wheelKeyServiceShown()
-        if (WheelKeyService.connected()) return
-        card.addView(label(getString(R.string.settings_navigation_wheel_service_required), 14, WARNING))
-        wheelKeyRestartControls(card)
-        card.addView(button(getString(R.string.wheel_keys_open_settings), false) {
-            if (!UsbAutoConfirmService.openSettings(this)) toast(getString(R.string.wheel_keys_no_settings))
-        }, settingsButtonLayout())
-        card.addView(button(getString(R.string.wheel_keys_enable_adb), false) {
-            Thread({
-                val access = WheelKeyService.enableOverAdb(this)
-                runOnUiThread {
-                    if (access != com.shilapi.xcertplay.adb.LocalAdb.Access.READY) {
-                        toast(getString(R.string.wheel_keys_adb_failed, access.name))
-                    }
-                    render()
-                }
-            }, "diplay-navigation-wheel-enable").start()
-        }, settingsButtonLayout())
-    }
-
-    /** Steering-wheel keys for the dashboard map zoom and the CarPlay joystick: the switches, the key service and the keys. */
-    // One place for the key service setup, above every feature that needs it.
-    private fun wheelKeysSettings(card: LinearLayout) {
-        // The joystick and map zoom use BYD's media and custom keys.
-        val byd = CarHotspotSetup.isBydHeadUnit(this)
-        val zoomAvailable = wheelMapZoomAvailable()
-        val vehicleKeysOn = WheelZoomSettings.joystick(this) ||
-            (zoomAvailable && WheelZoomSettings.enabled(this))
-        if (WheelZoomSettings.siriKey(this) || WheelZoomSettings.mediaPlayPause(this) || vehicleKeysOn) {
-            wheelKeyServiceControls(card)
-        }
-        siriKeyControls(card)
-        toggle(card, getString(R.string.wheel_media_play_pause),
-            getString(R.string.wheel_media_play_pause_description),
-            WheelZoomSettings.mediaPlayPause(this)) {
-            WheelZoomSettings.setMediaPlayPause(this, it)
-            render()
-        }
-        if (WheelZoomSettings.mediaPlayPause(this)) {
-            wheelKeyAssignButton(card, WheelZoomSettings.Role.MEDIA_PLAY_PAUSE,
-                getString(R.string.wheel_key_role_media_play_pause))
-        }
-        // It acts on BYD's short voice keys (327, 304) only, which other head units never send. Once on it
-        // stays reachable, like the controls below, in case the package check misses the car.
-        if (byd || WheelZoomSettings.siriLongPressOnly(this)) {
-            toggle(card, getString(R.string.wheel_siri_long_press_only), getString(R.string.wheel_siri_long_press_only_description),
-                WheelZoomSettings.siriLongPressOnly(this)) { WheelZoomSettings.setSiriLongPressOnly(this, it) }
-        }
-        // Any head unit: a paired keyboard, remote or rotary controller works alongside touch.
-        toggle(card, getString(R.string.settings_external_controller), getString(R.string.settings_external_controller_description),
-            AirPlayPersistence.loadExternalController(this)) { AirPlayPersistence.saveExternalController(this, it) }
-        // Keep previously configured controls reachable even if package detection misses the car.
-        if (byd || zoomAvailable || WheelZoomSettings.joystick(this)) wheelKeyControls(card)
-    }
-
-    // Map zoom only works where the dashboard map card used to show these controls.
-    private fun wheelMapZoomAvailable(): Boolean {
-        if (!AirPlayPersistence.loadClusterMapEnabled(this)) return false
-        val adbCluster = AdbClusterRouter.enabled(this)
-        if (DiLink51ClusterLayout.supported() && !adbCluster) return false
-        return adbCluster || ClusterMapPresentation.findDisplay(this) != null
-    }
-
-    private fun wheelKeyControls(card: LinearLayout) {
-        val zoomAvailable = wheelMapZoomAvailable()
-        if (zoomAvailable) {
-            toggle(card, getString(R.string.wheel_map_zoom), getString(R.string.wheel_map_zoom_description),
-                WheelZoomSettings.enabled(this)) {
-                WheelZoomSettings.setEnabled(this, it)
-                render()
-            }
-        }
-        toggle(card, getString(R.string.wheel_joystick), getString(R.string.wheel_joystick_description),
-            WheelZoomSettings.joystick(this)) {
-            WheelZoomSettings.setJoystick(this, it)
-            render()
-        }
-        val zoom = zoomAvailable && WheelZoomSettings.enabled(this)
-        val joystick = WheelZoomSettings.joystick(this)
-        if (!zoom && !joystick) return
-        if (zoom) {
-            val behaviours = WheelZoomSettings.Behaviour.entries
-            choice(card, getString(R.string.wheel_zoom_behaviour),
-                listOf(getString(R.string.wheel_zoom_behaviour_toggle), getString(R.string.wheel_zoom_behaviour_timed)),
-                behaviours.indexOf(WheelZoomSettings.behaviour(this)), reconnects = false) {
-                WheelZoomSettings.setBehaviour(this, behaviours[it])
-            }
-        }
-        if (joystick) {
-            toggle(card, getString(R.string.wheel_joystick_auto_off), getString(R.string.wheel_joystick_auto_off_description),
-                WheelZoomSettings.joystickAutoOff(this)) { WheelZoomSettings.setJoystickAutoOff(this, it) }
-        }
-        for (role in WheelZoomSettings.Role.entries) {
-            // A key can serve both: the mode key goes back in the joystick, the zoom keys move it.
-            val zoomName = when (role) {
-                WheelZoomSettings.Role.MODE -> R.string.wheel_key_role_mode
-                WheelZoomSettings.Role.ZOOM_IN -> R.string.wheel_key_role_zoom_in
-                WheelZoomSettings.Role.ZOOM_OUT -> R.string.wheel_key_role_zoom_out
-                else -> null
-            }.takeIf { zoom }
-            val joystickName = when (role) {
-                WheelZoomSettings.Role.MODE -> R.string.wheel_key_role_back
-                WheelZoomSettings.Role.ZOOM_IN, WheelZoomSettings.Role.PREVIOUS -> R.string.wheel_key_role_previous
-                WheelZoomSettings.Role.ZOOM_OUT, WheelZoomSettings.Role.NEXT -> R.string.wheel_key_role_next
-                WheelZoomSettings.Role.JOYSTICK -> R.string.wheel_key_role_joystick
-                WheelZoomSettings.Role.SELECT -> R.string.wheel_key_role_select
-                WheelZoomSettings.Role.SIRI -> null
-                WheelZoomSettings.Role.MEDIA_PLAY_PAUSE -> null
-            }.takeIf { joystick }
-            val names = listOfNotNull(zoomName, joystickName)
-            if (names.isEmpty()) continue
-            wheelKeyAssignButton(card, role, names.joinToString(" · ") { getString(it) })
-        }
-    }
-
-    /** A wheel key that opens Siri on any car whose key reaches the key service. */
-    private fun siriKeyControls(card: LinearLayout) {
-        toggle(card, getString(R.string.wheel_siri_key), getString(R.string.wheel_siri_key_description),
-            WheelZoomSettings.siriKey(this)) {
-            WheelZoomSettings.setSiriKey(this, it)
-            render()
-        }
-        if (!WheelZoomSettings.siriKey(this)) return
-        toggle(card, getString(R.string.wheel_siri_double_press),
-            getString(R.string.wheel_siri_double_press_description),
-            WheelZoomSettings.siriDoublePress(this)) {
-            WheelZoomSettings.setSiriDoublePress(this, it)
-            render()
-        }
-        if (WheelZoomSettings.siriDoublePress(this)) {
-            val intervals = WheelZoomSettings.SIRI_DOUBLE_PRESS_INTERVALS
-            choice(card, getString(R.string.wheel_siri_double_press_interval),
-                intervals.map { getString(R.string.fps_counter_millis, it) },
-                intervals.indexOf(WheelZoomSettings.siriDoublePressIntervalMillis(this)), reconnects = false) {
-                WheelZoomSettings.setSiriDoublePressIntervalMillis(this, intervals[it])
-            }
-            val delays = WheelZoomSettings.SIRI_TRIGGER_DELAYS
-            choice(card, getString(R.string.wheel_siri_trigger_delay),
-                delays.map { getString(R.string.fps_counter_millis, it) },
-                delays.indexOf(WheelZoomSettings.siriTriggerDelayMillis(this)), reconnects = false) {
-                WheelZoomSettings.setSiriTriggerDelayMillis(this, delays[it])
-            }
-        }
-        wheelKeyAssignButton(card, WheelZoomSettings.Role.SIRI, getString(R.string.wheel_key_role_siri))
-    }
-
-    private fun wheelKeyServiceControls(card: LinearLayout) {
-        val connected = WheelKeyService.connected()
-        renderedWheelKeyService = wheelKeyServiceShown()
-        card.addView(label(getString(when {
-            connected -> R.string.wheel_keys_service_on
-            WheelKeyService.enabledInSettings(this) -> R.string.wheel_keys_service_starting
-            else -> R.string.wheel_keys_service_off
-        }), 14, if (connected) MUTED else WARNING))
-        if (!connected) {
-            wheelKeyRestartControls(card)
-            card.addView(actionButton(getString(R.string.wheel_keys_enable_adb), false) {
-                Thread({
-                    val access = WheelKeyService.enableOverAdb(this)
-                    runOnUiThread {
-                        if (access != com.shilapi.xcertplay.adb.LocalAdb.Access.READY) {
-                            toast(getString(R.string.wheel_keys_adb_failed, access.name))
-                        }
-                        render()
-                    }
-                }, "diplay-wheel-keys-enable").start()
-            }, settingsButtonLayout())
-            card.addView(button(getString(R.string.wheel_keys_open_settings), false) {
-                if (!UsbAutoConfirmService.openSettings(this)) toast(getString(R.string.wheel_keys_no_settings))
-            }, settingsButtonLayout())
-        }
-    }
-
-    /** Restarting DiPlay, once the allowed list alone did not start the service. */
-    private fun wheelKeyRestartControls(card: LinearLayout) {
-        if (!WheelKeyService.restartOffered(this)) return
-        card.addView(label(getString(R.string.settings_wheel_keys_restart_description), 14, MUTED)
-            .apply { setPadding(0, dp(SETTINGS_BLOCK_GAP_DP), 0, 0) })
-        card.addView(actionButton(getString(R.string.settings_wheel_keys_restart), false) {
-            confirmWheelKeyRestart()
-        }.apply {
-            if (WheelKeyServiceReset.restarting()) {
-                isEnabled = false
-                setTextColor(MUTED)
-                text = getString(R.string.adb_checking)
-            }
-        }, settingsButtonLayout())
-    }
-
-    // Always asks: a CarPlay session may start while the dialog is open, and the restart ends it.
-    private fun confirmWheelKeyRestart() {
-        val app = applicationContext
-        appDialogBuilder()
-            .setTitle(getString(R.string.settings_wheel_keys_restart_title))
-            .setMessage(getString(R.string.settings_wheel_keys_restart_message))
-            .setPositiveButton(getString(R.string.settings_wheel_keys_restart_confirm)) { _, _ ->
-                Thread({
-                    val access = WheelKeyServiceReset.restart(app, ::endSessionForRestart)
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed && access != null &&
-                            access != com.shilapi.xcertplay.adb.LocalAdb.Access.READY) {
-                            toast(getString(R.string.wheel_keys_adb_failed, access.name))
-                        }
-                    }
-                }, "diplay-wheel-keys-restart").start()
-            }
-            .setNegativeButton(getString(R.string.common_cancel), null)
-            .show()
-    }
-
-    // As when the car closes DiPlay: guidance ends first, while DiPlay can still tell the dashboard.
-    private fun endSessionForRestart() {
-        val ended = java.util.concurrent.CountDownLatch(1)
-        handler.post {
-            BydNavigationOutputs.endNow()
-            CarPlayBackgroundSession.stop { ended.countDown() }
-        }
-        ended.await(SESSION_END_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)
-    }
-
-    private fun wheelKeyServiceShown() = Triple(
-        WheelKeyService.connected(), WheelKeyService.restartOffered(this), WheelKeyServiceReset.restarting())
-
-    /** The service starts, or fails to, seconds after its card was drawn. */
-    private fun refreshWheelKeyService() {
-        val shown = renderedWheelKeyService ?: return
-        if (shown != wheelKeyServiceShown()) requestAppearanceRender()
-    }
-
-    private fun wheelKeyAssignButton(card: LinearLayout, role: WheelZoomSettings.Role, name: String) {
-        fun current(key: WheelKey? = WheelZoomSettings.key(this, role)) =
-            getString(R.string.wheel_key_assign, name, key?.toString() ?: getString(R.string.wheel_key_none))
-        lateinit var assign: android.widget.Button
-        assign = button(current(), false) {
-            // The first answer ends both listeners, so a later key cannot assign again or toast twice.
-            var listening = true
-            fun answer(show: () -> Unit) = runOnUiThread {
-                if (!listening) return@runOnUiThread
-                listening = false
-                cancelKeyLearning()
-                show()
-                applyPendingAppearanceRender()
-            }
-            val cancelled = { answer { assign.text = current() } }
-            val refused = { taken: WheelZoomSettings.Role ->
-                answer {
-                    assign.text = current()
-                    toast(getString(R.string.wheel_key_in_use, getString(wheelKeyRoleName(taken))))
-                }
-            }
-            val done = { key: WheelKey -> answer { assign.text = current(key) } }
-            // Some cars send a key to this window but never to the service, so both listen. The window
-            // goes first because arming it ends any earlier learning, the service's included.
-            val inWindow = (role == WheelZoomSettings.Role.SIRI ||
-                role == WheelZoomSettings.Role.MEDIA_PLAY_PAUSE) && learnInWindow(role, cancelled, refused, done)
-            val started = WheelKeyService.learn(role, cancelled, refused) { _, key -> done(key) } || inWindow
-            if (started) assign.text = getString(R.string.wheel_key_press, name)
-            else toast(getString(R.string.wheel_keys_service_off))
-        }
-        card.addView(assign, settingsButtonLayout())
-    }
-
-    private fun wheelKeyRoleName(role: WheelZoomSettings.Role): Int = when (role) {
-        WheelZoomSettings.Role.MODE -> R.string.wheel_key_role_mode
-        WheelZoomSettings.Role.ZOOM_IN -> R.string.wheel_key_role_zoom_in
-        WheelZoomSettings.Role.ZOOM_OUT -> R.string.wheel_key_role_zoom_out
-        WheelZoomSettings.Role.JOYSTICK -> R.string.wheel_key_role_joystick
-        WheelZoomSettings.Role.PREVIOUS -> R.string.wheel_key_role_previous
-        WheelZoomSettings.Role.NEXT -> R.string.wheel_key_role_next
-        WheelZoomSettings.Role.SELECT -> R.string.wheel_key_role_select
-        WheelZoomSettings.Role.SIRI -> R.string.wheel_key_role_siri
-        WheelZoomSettings.Role.MEDIA_PLAY_PAUSE -> R.string.wheel_key_role_media_play_pause
-    }
-
-    private class WindowKeyLearning(
-        val role: WheelZoomSettings.Role,
-        val cancelled: () -> Unit,
-        val refused: (WheelZoomSettings.Role) -> Unit,
-        val done: (WheelKey) -> Unit,
-    )
-
-    private fun learnInWindow(role: WheelZoomSettings.Role, cancelled: () -> Unit,
-        refused: (WheelZoomSettings.Role) -> Unit, done: (WheelKey) -> Unit): Boolean {
-        cancelKeyLearning()
-        windowLearning = WindowKeyLearning(role, cancelled, refused, done)
-        handler.postDelayed(endWindowLearning, WheelKeyService.LEARNING_TIMEOUT_MILLIS)
-        return true
-    }
-
-    private fun cancelKeyLearning() {
-        WheelKeyService.cancelLearning()
-        handler.removeCallbacks(endWindowLearning)
-        val cancelled = windowLearning?.cancelled
-        windowLearning = null
-        cancelled?.invoke()
-        applyPendingAppearanceRender()
-    }
-
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) return super.dispatchKeyEvent(event)
-        val action = windowLearningPresses.filter(
-            Triple(event.deviceId, event.keyCode, event.scanCode),
-            event.action == KeyEvent.ACTION_DOWN, event.repeatCount == 0,
-        ) {
-            val learning = windowLearning
-            if (learning == null || event.keyCode == KeyEvent.KEYCODE_BACK) return@filter WheelZoomKeys.Action.PASS
-            if (learning.role == WheelZoomSettings.Role.MEDIA_PLAY_PAUSE &&
-                CarPlayRemoteKeys.isProtectedNavigationKey(event.keyCode)) {
-                toast(getString(R.string.wheel_media_navigation_reserved))
-                return@filter WheelZoomKeys.Action.CONSUME
-            }
-            val enabled = when (learning.role) {
-                WheelZoomSettings.Role.SIRI -> WheelZoomSettings.siriKey(this)
-                WheelZoomSettings.Role.MEDIA_PLAY_PAUSE -> WheelZoomSettings.mediaPlayPause(this)
-                else -> false
-            }
-            if (inCall(this) || !enabled) {
-                cancelKeyLearning()
-                return@filter WheelZoomKeys.Action.PASS
-            }
-            handler.removeCallbacks(endWindowLearning)
-            windowLearning = null
-            val key = WheelKey.of(event)
-            val taken = WheelZoomSettings.conflict(this, learning.role, key)
-            if (taken != null) {
-                Log.i(WheelKeyService.TAG, "${learning.role} key $key refused: it is the $taken key (learnt in the settings window)")
-                learning.refused(taken)
-            } else {
-                WheelZoomSettings.assign(this, learning.role, key)
-                Log.i(WheelKeyService.TAG, "${learning.role} key is now $key (learnt in the settings window)")
-                learning.done(key)
-            }
-            WheelZoomKeys.Action.CONSUME
-        }
-        return action != WheelZoomKeys.Action.PASS || super.dispatchKeyEvent(event)
-    }
-
     /** The 0.2.9 Dashboard song setting, shown once: in the BYD navigation card, or under Advanced vehicle data. */
     private fun clusterSongSwitch(card: LinearLayout) {
         toggle(card, getString(R.string.cluster_song),
@@ -4877,14 +4503,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
 
     private fun applyCallKeys(enabled: Boolean) {
         BydOutputSettings.setCarPlayCallControls(this, enabled)
-        if (enabled && !WheelKeyService.connected()) {
-            Thread({
-                val access = WheelKeyService.enableOverAdb(this)
-                if (access != com.shilapi.xcertplay.adb.LocalAdb.Access.READY) {
-                    runOnUiThread { toast(getString(R.string.wheel_keys_adb_failed, access.name)) }
-                }
-            }, "diplay-call-keys-enable").start()
-        }
     }
 
     private fun applyCarPlayCalls(enabled: Boolean) {
@@ -6184,7 +5802,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         // Any start replaces a question that was covered earlier.
         StartupPhonePicker.coveredAutomaticQuestion = false
         startupHotspotCancelled = true
-        WheelKeyServiceReset.cancelPendingRestart()
         if (wireless && pendingCarHotspotSetup) { toast(getString(R.string.save_your_hotspot_details_in_connection_setup_first)); page = "connection"; render(); return }
         if (setupError != null) { toast(setupError!!); return }
         if (wireless && AirPlayPersistence.loadWirelessHotspotMode(this) == WirelessHotspotMode.MANUAL &&
@@ -6693,8 +6310,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             "writeSettings=${CarHotspotTethering.permitted(appContext)} " +
             "bydHeadUnit=${runCatching { CarHotspotSetup.isBydHeadUnit(appContext) }.getOrNull()} " +
             "hotspotOn=${runCatching { com.shilapi.xcertplay.network.CarHotspotStatus.isEnabled(appContext) }.getOrNull()}")
-        appendLine(WheelKeyService.report(appContext))
-        WheelKeyLog.report(WheelKeyService.connected()).forEach { appendLine(it) }
         appendLine()
         appendLine(UpdateAvailability.report(appContext, System.currentTimeMillis()))
         appendLine()
@@ -7360,8 +6975,8 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         appearanceRenderPending = true
         appearanceButtonFocusPending = appearanceButtonFocusPending || focusAppearanceButton
         if (!appearanceUpdatesResumed || shouldDeferAppearanceRender(
-                windowKeyLearning = windowLearning != null,
-                serviceKeyLearning = WheelKeyService.isLearning(),
+                windowKeyLearning = false,
+                serviceKeyLearning = false,
             )
         ) return
         appearanceRenderPending = false
@@ -7378,8 +6993,8 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         handler.post {
             if (appearanceRenderPending && appearanceUpdatesResumed &&
                 !shouldDeferAppearanceRender(
-                    windowKeyLearning = windowLearning != null,
-                    serviceKeyLearning = WheelKeyService.isLearning(),
+                    windowKeyLearning = false,
+                    serviceKeyLearning = false,
                 )
             ) {
                 requestAppearanceRender()

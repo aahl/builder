@@ -39,7 +39,6 @@ object AirPlayPersistence {
     private const val KEY_DISPLAY_SCALE_TENTHS = "display_scale_tenths"
     private const val KEY_UI_SCALE_PERCENT = "ui_scale_percent"
     private const val KEY_HEVC_ENABLED = "hevc_enabled"
-    private const val KEY_VIDEO_USE_IPHONE_NETWORK = "video_use_iphone_network"
     private const val KEY_HEVC_SOFTWARE_DECODER = "hevc_software_decoder"
     private const val KEY_ADVANCED_AUDIO_CHANNEL_MAPPING = "advanced_audio_channel_mapping"
     private const val KEY_AUDIO_FOCUS_ENABLED = "audio_focus_enabled"
@@ -65,7 +64,6 @@ object AirPlayPersistence {
     private const val KEY_MANUFACTURER = "manufacturer"
     private const val KEY_MODEL = "model"
     private const val KEY_OEM_LABEL = "oem_label"
-    private const val KEY_CAR_BRAND = "car_brand_badge"
     private const val KEY_APP_APPEARANCE = "app_appearance"
     private const val KEY_CARPLAY_NIGHT_MODE = "carplay_night_mode"
     private const val KEY_CARPLAY_NIGHT_START = "carplay_night_start_minute"
@@ -90,20 +88,7 @@ object AirPlayPersistence {
     private const val KEY_DIRECT_VIDEO_OUTPUT = "direct_video_output"
     private const val KEY_LOW_LATENCY_DECODER = "low_latency_decoder"
     private const val KEY_FPS_COUNTER = "fps_counter"
-    private const val KEY_CLUSTER_MAP = "cluster_map_enabled"
 
-    private const val KEY_ADB_CLUSTER_ACTIVITY = "adb_cluster_activity_enabled"
-    private const val KEY_CLUSTER_MAP_SCALE = "cluster_map_scale_percent"
-    private const val KEY_CLUSTER_CONTENT = "cluster_content"
-    private const val KEY_CLUSTER_MARKER_X = "cluster_marker_horizontal_step"
-    private const val KEY_CLUSTER_MARKER_Y = "cluster_marker_vertical_step"
-    private const val KEY_CLUSTER_SMALL_WINDOW_MODE = "cluster_small_window_mode"
-    private const val KEY_CLUSTER_SMALL_WINDOW_MARKER_X = "cluster_small_window_marker_x"
-    private const val KEY_CLUSTER_SMALL_WINDOW_MARKER_Y = "cluster_small_window_marker_y"
-    private const val KEY_CLUSTER_TURN_CARD_OVERLAY_POSITION = "cluster_turn_card_overlay_position"
-    private const val KEY_CLUSTER_TURN_CARD_OVERLAY_SIZE = "cluster_turn_card_overlay_size"
-    private const val KEY_CLUSTER_TURN_CARD_OVERLAY_X = "cluster_turn_card_overlay_x_percent"
-    private const val KEY_CLUSTER_TURN_CARD_OVERLAY_Y = "cluster_turn_card_overlay_y_percent"
     private const val KEY_SETTINGS_GESTURE_FINGERS = "settings_gesture_fingers"
     private const val KEY_WIDTH_PHYSICAL_MM = "display_width_physical_mm"
     private const val KEY_PHYSICAL_SIZE_BASIS = "display_physical_size_basis"
@@ -121,8 +106,6 @@ object AirPlayPersistence {
     private const val KEY_FIT_SCREEN_SHAPE = "fit_screen_shape"
     private const val KEY_ADAPT_PIP_RESOLUTION = "adapt_pip_resolution"
     private const val KEY_AUTO_START_ON_BOOT = "auto_start_on_boot"
-    private const val KEY_BT_SUSPEND_DURING_CARPLAY = "bt_suspend_during_carplay"
-    private const val KEY_BT_SUSPEND_DELAY = "bt_suspend_delay_seconds"
     private const val KEY_LOCATION_REPORTING_ENABLED = "location_reporting_enabled"
     private const val KEY_EXTERNAL_CONTROLLER = "external_controller"
     private const val KEY_USB_CHARGING_CURRENT = "usb_charging_current"
@@ -135,8 +118,7 @@ object AirPlayPersistence {
 
     const val DEFAULT_MANUFACTURER = "DiPlay"
     const val DEFAULT_MODEL = "DiPlay"
-    const val DEFAULT_OEM_LABEL = "BYD"
-    const val DEFAULT_CAR_BRAND = "default"
+    const val DEFAULT_OEM_LABEL = "DiPlay"
     const val DEFAULT_MFI_I2C_PATH = "/dev/i2c-1"
 
     fun loadAmbientDelaySeconds(context: Context): Int =
@@ -163,18 +145,6 @@ object AirPlayPersistence {
     /** Applied by the CarPlay host so overlay position/size updates without reconnecting. */
     @Volatile var overlaySettingsListener: (() -> Unit)? = null
 
-    private const val KEY_CLUSTER_TURN_CARD_OVERLAY_SIZE_PERCENT = "cluster_turn_card_overlay_size_percent"
-    private const val KEY_CLUSTER_TURN_CARD_OPACITY = "cluster_turn_card_opacity_percent"
-    private const val KEY_CLUSTER_MARKER_X_PERCENT = "cluster_marker_x_percent"
-    private const val KEY_CLUSTER_MARKER_Y_PERCENT = "cluster_marker_y_percent"
-    private const val KEY_CLUSTER_SMALL_WINDOW_MARKER_X_PERCENT = "cluster_small_window_marker_x_percent"
-    private const val KEY_CLUSTER_SMALL_WINDOW_MARKER_Y_PERCENT = "cluster_small_window_marker_y_percent"
-    private const val KEY_CLUSTER_TURN_CARD_THEME = "cluster_turn_card_theme"
-    private const val KEY_CLUSTER_SMALL_WINDOW_CARD_THEME = "cluster_small_window_card_theme"
-    private const val KEY_CLUSTER_SMALL_WINDOW_CARD_SIZE = "cluster_small_window_card_size"
-    private const val KEY_CLUSTER_SMALL_WINDOW_CARD_X = "cluster_small_window_card_x"
-    private const val KEY_CLUSTER_SMALL_WINDOW_CARD_Y = "cluster_small_window_card_y"
-    private const val KEY_CLUSTER_SMALL_WINDOW_CARD_OPACITY = "cluster_small_window_card_opacity_percent"
 
     fun loadDisplayScaleTenths(context: Context): Int {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -192,15 +162,6 @@ object AirPlayPersistence {
     fun loadHevcEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_HEVC_ENABLED, false)
-
-    fun loadVideoUseIphoneNetwork(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_VIDEO_USE_IPHONE_NETWORK, false)
-
-    fun saveVideoUseIphoneNetwork(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean(KEY_VIDEO_USE_IPHONE_NETWORK, enabled).apply()
-    }
 
     fun loadUiScalePercent(context: Context): Int = CarPlayUiScale.sanitize(
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -563,24 +524,6 @@ object AirPlayPersistence {
             .apply()
     }
 
-    fun loadBtSuspendDuringCarplay(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_BT_SUSPEND_DURING_CARPLAY, false)
-
-    fun saveBtSuspendDuringCarplay(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean(KEY_BT_SUSPEND_DURING_CARPLAY, enabled).apply()
-    }
-
-    fun loadBtSuspendDelaySeconds(context: Context): Int =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getInt(KEY_BT_SUSPEND_DELAY, 10).let { if (it in listOf(5, 10, 15, 30)) it else 10 }
-
-    fun saveBtSuspendDelaySeconds(context: Context, seconds: Int) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt(KEY_BT_SUSPEND_DELAY, if (seconds in listOf(5, 10, 15, 30)) seconds else 10).apply()
-    }
-
     /** Keys from a paired keyboard, remote or rotary controller drive CarPlay's knob alongside touch. */
     fun loadExternalController(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_EXTERNAL_CONTROLLER, false)
@@ -642,22 +585,6 @@ object AirPlayPersistence {
     fun saveOemLabel(context: Context, oemLabel: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_OEM_LABEL, oemLabel)
-            .apply()
-    }
-
-    /**
-     * BYD-series badge preset shown in CarPlay: "default" uses the packaged BYD icon, any other value
-     * maps to a matching res/raw icon. A custom gallery image (see [loadCustomAirPlayIconFile]) still
-     * takes priority over this preset.
-     */
-    fun loadCarBrand(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_CAR_BRAND, DEFAULT_CAR_BRAND)
-            .orEmpty().ifBlank { DEFAULT_CAR_BRAND }
-
-    fun saveCarBrand(context: Context, brand: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_CAR_BRAND, brand)
             .apply()
     }
 
@@ -748,10 +675,6 @@ object AirPlayPersistence {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_CALL_AT_CALL_RATE, enabled).apply()
     }
 
-    /**
-     * DiLink 3's wheel long press seeks: Fast Forward and Rewind declared to the iPhone (#1190). Experimental;
-     * the declaration applies at reconnect.
-     */
     /**
      * Declare automatic UI and map appearance on every display in /info. On by default, as every release since
      * 0.2.16 did for all cars (#346); a driver can turn it off where CarPlay does not follow the day/night mode

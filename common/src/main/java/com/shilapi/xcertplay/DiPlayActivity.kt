@@ -62,12 +62,8 @@ import com.shilapi.xcertplay.backup.SettingsQrCode
 import com.shilapi.xcertplay.compat.closeCompat
 import com.shilapi.xcertplay.host.R
 import com.shilapi.xcertplay.media.MtkDecoderTuning
-import com.shilapi.xcertplay.network.CarHotspotConfigRead
-import com.shilapi.xcertplay.network.CarHotspotConfigWrite
-import com.shilapi.xcertplay.network.CarHotspotSavedCredentials
 import com.shilapi.xcertplay.network.CarHotspotSettings
 import com.shilapi.xcertplay.network.CarHotspotTethering
-import com.shilapi.xcertplay.network.HotspotCredentials
 import com.shilapi.xcertplay.network.WifiChannelRanker
 import com.shilapi.xcertplay.network.WifiDirectSupport
 import com.shilapi.xcertplay.network.WifiP2pChannels
@@ -107,7 +103,7 @@ internal enum class SettingsSection {
     DIAGNOSTICS,
     AUTOMATIC_CONNECTION,
     USB_CONNECTION,
-    BYD_ADB,
+    CAR_HOTSPOT,
     DISPLAY_AND_PERFORMANCE,
     EXPERIMENTAL_DISPLAY,
     ADVANCED_MEDIA,
@@ -129,7 +125,7 @@ internal object SettingsInformationArchitecture {
             SettingsSection.CONNECTION_SETUP,
             SettingsSection.AUTOMATIC_CONNECTION,
             SettingsSection.USB_CONNECTION,
-            SettingsSection.BYD_ADB,
+            SettingsSection.CAR_HOTSPOT,
             SettingsSection.PERMISSIONS_AND_HELP,
         ),
         SettingsCategory.DISPLAY to setOf(SettingsSection.DISPLAY_AND_PERFORMANCE),
@@ -225,7 +221,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     private var pendingScrollY: Int? = null
     private var pendingRailScrollY: Int? = null
     private var pendingRailFocus = false
-    private var adbStatus: TextView? = null
     private var availableUpdate: UpdateRelease? = null
     private var updateSavedPath: String? = null
     private var updateSavedUri: Uri? = null
@@ -243,11 +238,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     private var updateFile: File? = null
     private var updateMessage: String? = null
     private var carButtonCard: LinearLayout? = null
-    private var bydAdbControls: LinearLayout? = null
-    private var adbSwitchChangePending = false
-    private var pausedForAdbSwitchChange = false
-    private var updatingAdbSwitches = false
-    private val adbSwitches = mutableMapOf<Int, Pair<Switch, () -> Boolean>>()
     private var hotspotStartupResult: CarHotspotTethering.Result? = null
     @Volatile private var startupHotspotCancelled = false
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -477,10 +467,8 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         // found shows when DiPlay comes back, not only after the activity is created again.
         availableUpdate = UpdateAvailability.available(this, version())
         // Back from the car settings: refresh the car hotspot reminder on the home page.
-        if (!initialLaunch && !adbSwitchChangePending && !pausedForAdbSwitchChange &&
-            (page == "home" || page == "settings" || page == "connection" || page == "setup")) render()
+        if (!initialLaunch && (page == "home" || page == "settings" || page == "connection" || page == "setup")) render()
         startAppearanceUpdates()
-        pausedForAdbSwitchChange = false
         if (initialLaunch) {
             initialLaunch = false
             startCarHotspotOnLaunch()
@@ -500,7 +488,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         appearanceObserverRemoval?.invoke()
         appearanceObserverRemoval = null
         handler.removeCallbacks(appearancePoll)
-        pausedForAdbSwitchChange = adbSwitchChangePending
         handler.removeCallbacks(tick)
         super.onPause()
     }
@@ -621,9 +608,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         exportButton = null
         wifiChannelScanButton = null
         wifiChannelScanResultLabel = null
-        bydAdbControls = null
-        adbSwitches.clear()
-        adbStatus = null
         val compact = isCompactLayout && when (page) {
             "settings" -> !SettingsLayoutPreferences.isActive(this)
             else -> true
@@ -891,9 +875,8 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 com.shilapi.xcertplay.network.CarHotspotStatus.isEnabled(this) != true
         }
         if (startupProblem != null) {
-            // Off BYD units the access is allowed on Android's "Modify system settings" screen; ADB plays no part.
             val allowOnSystemScreen = startupProblem == CarHotspotTethering.Result.PERMISSION_REQUIRED &&
-                !CarHotspotSetup.isBydHeadUnit(this) && CarHotspotTethering.appStartSupported()
+                CarHotspotTethering.appStartSupported()
             card.addView(label(if (allowOnSystemScreen) getString(R.string.settings_write_settings_missing)
                 else hotspotResultText(startupProblem), 15, WARNING))
             if (!compact) card.addView(
@@ -1707,12 +1690,9 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             ), connectionModes.indexOf(DiPlayPreferences.defaultConnectionMode(this)), reconnects = false) {
                 DiPlayPreferences.saveDefaultConnectionMode(this, connectionModes[it])
             }
-            adbToggle(card, R.string.open_after_the_car_starts,
-                R.string.availability_depends_on_your_head_unit_s_startup_settings,
-                read = { AirPlayPersistence.loadAutoStartOnBoot(this) },
-                needsAdb = { CarHotspotSettings.enabled(this) &&
-                    AirPlayPersistence.loadWirelessHotspotMode(this) == WirelessHotspotMode.MANUAL },
-                permissions = { listOf(CarHotspotSetup.Permission.BOOT_LAUNCH) }) {
+            toggle(card, getString(R.string.open_after_the_car_starts),
+                getString(R.string.availability_depends_on_your_head_unit_s_startup_settings),
+                AirPlayPersistence.loadAutoStartOnBoot(this)) {
                 AirPlayPersistence.saveAutoStartOnBoot(this, it)
             }
             val autoConfirmActive = UsbPermissionSetup.Permission.ACCESSIBILITY.granted(this)
@@ -1762,7 +1742,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             }
             card.addView(label(getString(R.string.settings_usb_charging_description), 14, MUTED))
         }
-        if (settingsSectionFilter?.contains(SettingsSection.BYD_ADB) != false) bydAdbSettings(content)
+        if (settingsSectionFilter?.contains(SettingsSection.CAR_HOTSPOT) != false) carHotspotSettings(content)
         filteredSection(content, SettingsSection.DISPLAY_AND_PERFORMANCE,
             getString(R.string.display_and_performance), R.drawable.ic_dp_display) { card ->
             val appearances = AppAppearance.entries
@@ -1983,8 +1963,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 AirPlayPersistence.saveCallAtCallRate(this, it)
                 markReconnectNeeded()
             }
-            // Geely's input service may reconnect during CarPlay and reads this preference live.
-            // Wait for explicit consent before changing it or its key routing can diverge from the session.
+            // Wait for explicit consent before changing this preference.
             reconnectingToggle(card, getString(R.string.settings_car_bluetooth_audio), getString(R.string.settings_car_bluetooth_audio_description),
                 AirPlayPersistence.loadCarBluetoothAudio(this)) {
                 AirPlayPersistence.saveCarBluetoothAudio(this, it)
@@ -2413,136 +2392,9 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     private fun openWriteSettingsAccess() =
         openSystem(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
 
-    private fun bydAdbSettings(parent: LinearLayout) {
+    private fun carHotspotSettings(parent: LinearLayout) {
         if (AirPlayPersistence.loadWirelessHotspotMode(this) != WirelessHotspotMode.MANUAL) return
-        if (!CarHotspotSetup.isBydHeadUnit(this)) {
-            if (CarHotspotTethering.appStartSupported()) {
-                Log.i("DiPlay-Hotspot", "BYD head unit not detected: hotspot control through system settings access")
-                systemHotspotSettings(parent)
-            } else {
-                Log.i("DiPlay-Hotspot", "settings hidden: BYD head unit not detected; Android ${Build.VERSION.SDK_INT} does not let an app start tethering")
-            }
-            return
-        }
-        if (searchIndexSink != null) {
-            // Index discoverable names without starting the asynchronous permission probe.
-            searchIndexSink?.addAll(listOf(
-                getString(R.string.byd_adb_features),
-                getString(R.string.auto_car_hotspot_title),
-                getString(R.string.btn_auto_apply_permissions),
-            ))
-            return
-        }
-        val controls = column().apply { visibility = View.GONE }
-        bydAdbControls = controls
-        parent.addView(controls)
-        Thread({
-            val access = runCatching { CarHotspotSetup.check(applicationContext) }
-                .onFailure { Log.w("DiPlay-Hotspot", "settings ADB check failed", it) }
-                .getOrDefault(LocalAdb.Access.UNREACHABLE)
-            Log.i("DiPlay-Hotspot", "settings eligibility: byd=true adb=$access visible=${CarHotspotSettings.visible(true, access)}")
-            runOnUiThread {
-                if (bydAdbControls !== controls || isFinishing || isDestroyed) return@runOnUiThread
-                if (CarHotspotSettings.visible(true, access)) {
-                    controls.visibility = View.VISIBLE
-                    renderBydAdbControls(controls, access)
-                }
-            }
-        }, "diplay-hotspot-adb-check").start()
-    }
-
-    private fun renderBydAdbControls(controls: LinearLayout, access: LocalAdb.Access) {
-        controls.removeAllViews()
-        adbSwitches.keys.retainAll(setOf(R.string.open_after_the_car_starts))
-        adbStatus = null
-        controls.visibility = if (CarHotspotSettings.visible(true, access)) View.VISIBLE else View.GONE
-        if (controls.visibility == View.GONE) return
-        if (AirPlayPersistence.loadWirelessHotspotMode(this) != WirelessHotspotMode.MANUAL) {
-            controls.visibility = View.GONE
-            return
-        }
-        section(controls, getString(R.string.byd_adb_features), R.drawable.ic_dp_permissions) { card ->
-            if (AirPlayPersistence.loadWirelessHotspotMode(this) == WirelessHotspotMode.MANUAL) {
-                adbToggle(card, R.string.auto_car_hotspot_title, R.string.auto_car_hotspot_description,
-                    read = { CarHotspotSettings.enabled(this) },
-                    permissions = {
-                        buildList {
-                            add(CarHotspotSetup.Permission.HOTSPOT)
-                            if (AirPlayPersistence.loadAutoStartOnBoot(this@DiPlayActivity)) {
-                                add(CarHotspotSetup.Permission.BOOT_LAUNCH)
-                            }
-                        }
-                    }) {
-                    CarHotspotSettings.setEnabled(this, it)
-                    if (!it) startupHotspotCancelled = true
-                }
-            }
-            adbStatus = label(getString(if (access == LocalAdb.Access.READY)
-                R.string.adb_access_ready else R.string.adb_not_approved), 14, MUTED).also(card::addView)
-            val allReady = UsbPermissionSetup.snapshot(this).values.all { it }
-            if (!allReady) {
-                card.addView(button(getString(R.string.btn_auto_apply_permissions), false) { autoApplyPermissions() }, settingsButtonLayout())
-            } else {
-                card.addView(label(getString(R.string.btn_permissions_ready), 14, READY).apply {
-                    setPadding(0, dp(6), 0, dp(4))
-                })
-            }
-        }
-    }
-
-    private fun adbToggle(parent: LinearLayout, title: Int, description: Int, read: () -> Boolean,
-        needsAdb: () -> Boolean = { true },
-        permissions: () -> List<CarHotspotSetup.Permission> = { emptyList() }, save: (Boolean) -> Unit) {
-        val control = toggle(parent, getString(title), getString(description), read(),
-            enabled = !adbSwitchChangePending) { enabled ->
-            if (updatingAdbSwitches || adbSwitchChangePending) return@toggle
-            if (enabled && needsAdb()) requestAdbSwitchChange(permissions()) { save(true) }
-            else save(enabled)
-        }
-        adbSwitches[title] = control to read
-    }
-
-    private fun requestAdbSwitchChange(permissions: List<CarHotspotSetup.Permission>, save: () -> Unit) {
-        if (adbSwitchChangePending) {
-            updateAdbSwitches()
-            return
-        }
-        val app = applicationContext
-        adbSwitchChangePending = true
-        updateAdbSwitches()
-        adbStatus?.setText(R.string.adb_checking_may_ask)
-        Thread({
-            var access = LocalAdb.Access.UNREACHABLE
-            val ready = runCatching {
-                access = CarHotspotSetup.grant(app, permissions)
-                access == LocalAdb.Access.READY && permissions.all { it.granted(app) }
-            }.getOrDefault(false)
-            runOnUiThread {
-                adbSwitchChangePending = false
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                val message = if (ready) {
-                    if (permissions.isEmpty()) R.string.adb_access_ready else R.string.hotspot_permission_granted
-                } else when (access) {
-                    LocalAdb.Access.NOT_APPROVED -> R.string.adb_not_approved
-                    LocalAdb.Access.UNREACHABLE -> adbOffText()
-                    LocalAdb.Access.UNSUPPORTED -> R.string.adb_pairing_only
-                    else -> R.string.hotspot_permission_failed
-                }
-                adbStatus?.setText(if (ready) R.string.adb_access_ready else message)
-                if (ready) save()
-                updateAdbSwitches()
-                toast(getString(message))
-            }
-        }, "diplay-adb-switch").start()
-    }
-
-    private fun updateAdbSwitches() {
-        updatingAdbSwitches = true
-        for ((control, read) in adbSwitches.values) {
-            control.isChecked = read()
-            control.isEnabled = !adbSwitchChangePending
-        }
-        updatingAdbSwitches = false
+        if (CarHotspotTethering.appStartSupported()) systemHotspotSettings(parent)
     }
 
     private fun startCarHotspotOnLaunch() {
@@ -2561,141 +2413,15 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         }, "diplay-hotspot-startup").start()
     }
 
-    private var carHotspotConfigStatus: Int? = null
-    // What the import last read from the car. Saving exactly these writes nothing new to the car, so
-    // it gets no overwrite warning.
-    private var importedCarHotspot: CarHotspotSavedCredentials? = null
-
-    // Copies the car's saved hotspot details into our settings without touching the car. When the
-    // car's configuration cannot be read the write path runs instead, after a warning: it keeps the
-    // car's name and password, or creates new details when nothing is saved on either side.
-    private fun importCarHotspotConfig() {
-        // The driver just turned the switch on, so the read may ask the car to approve DiPlay's ADB key,
-        // as the other ADB switches do. Without asking it could only fail on a car that never saw the key.
-        if (Build.VERSION.SDK_INT > Build.VERSION_CODES.N_MR1) {
-            carHotspotConfigStatus = R.string.adb_checking_may_ask
-            render()
-        }
-        Thread({
-            val read = CarHotspotConfigRead.read(applicationContext, mayAsk = true, log = { Log.i("DiPlay-Hotspot", it) })
-            Log.i("DiPlay-Hotspot", "car hotspot config read: credentials=${read.credentials != null} reason=${read.reason}")
-            val saved = read.credentials
-            if (saved != null) {
-                AirPlayPersistence.saveManualHotspotSsid(applicationContext, saved.ssid)
-                AirPlayPersistence.saveManualHotspotPassphrase(applicationContext, saved.passphrase)
-                AirPlayPersistence.saveManualHotspotSecurity(applicationContext, saved.security)
-                runOnUiThread {
-                    carHotspotConfigStatus = null
-                    importedCarHotspot = saved
-                    toast(getString(R.string.settings_car_hotspot_config_imported))
-                    render()
-                }
-                return@Thread
-            }
-            runOnUiThread {
-                when {
-                    read.reason == CarHotspotConfigRead.Reason.ADB_UNAVAILABLE -> {
-                        carHotspotConfigStatus = when (read.access) {
-                            LocalAdb.Access.NOT_APPROVED -> R.string.adb_not_approved
-                            LocalAdb.Access.UNSUPPORTED -> R.string.adb_pairing_only
-                            else -> adbOffText()
-                        }
-                        render()
-                    }
-                    else -> {
-                        carHotspotConfigStatus = null
-                        render()
-                        AlertDialog.Builder(this)
-                            .setTitle(getString(R.string.settings_car_hotspot_config_dialog_title))
-                            .setMessage(getString(
-                                // With nothing saved yet the write creates the details, so the warning
-                                // must say that instead of only announcing an overwrite.
-                                if (hasSavedHotspotDetails()) R.string.settings_car_hotspot_config_dialog_message
-                                else R.string.settings_car_hotspot_config_dialog_generate_message,
-                            ))
-                            .setPositiveButton(getString(R.string.settings_car_hotspot_config_dialog_confirm)) { _, _ -> writeCarHotspotConfigNow() }
-                            .setNegativeButton(getString(R.string.cancel)) { _, _ ->
-                                CarHotspotSettings.setConfigWrite(this, false)
-                                render()
-                            }
-                            .setOnCancelListener {
-                                CarHotspotSettings.setConfigWrite(this, false)
-                                render()
-                            }
-                            .show()
-                    }
-                }
-            }
-        }, "diplay-hotspot-config-read").start()
+    private fun startupHotspotEligible(): Boolean {
+        if (CarPlayBackgroundSession.hasSession()) return false
+        val context = applicationContext
+        if (!CarHotspotSettings.shouldEnable(context,
+                AirPlayPersistence.loadWirelessEnabled(context), AirPlayPersistence.loadWirelessHotspotMode(context))) return false
+        return com.shilapi.xcertplay.orchestration.ManualHotspotValidation.error(
+            AirPlayPersistence.loadManualHotspotSsid(context),
+            AirPlayPersistence.loadManualHotspotPassphrase(context)) == null
     }
-
-    /** True when valid manual hotspot details are already saved, without generating any. */
-    private fun hasSavedHotspotDetails(): Boolean {
-        val ssid = AirPlayPersistence.loadManualHotspotSsid(this)
-        val passphrase = AirPlayPersistence.loadManualHotspotPassphrase(this)
-        return ssid.isNotBlank() && ManualHotspotValidation.error(ssid, passphrase) == null
-    }
-
-    // One-shot write of the saved manual hotspot details; the toggle only stores the opt-in.
-    private fun writeCarHotspotConfigNow() {
-        val credentials = launchHotspotCredentials()
-        if (credentials == null) {
-            carHotspotConfigStatus = R.string.finish_setup_save_your_hotspot_details_to_use_this_mode
-            render()
-            return
-        }
-        Thread({
-            var access = LocalAdb.Access.READY
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                access = runCatching { CarHotspotSetup.grant(applicationContext, emptyList()) }
-                    .getOrDefault(LocalAdb.Access.UNREACHABLE)
-            }
-            val outcome = if (access != LocalAdb.Access.READY) CarHotspotConfigWrite.WriteOutcome(CarHotspotConfigWrite.Result.ADB_UNAVAILABLE)
-            else CarHotspotConfigWrite.write(applicationContext, credentials, log = { Log.i("DiPlay-Hotspot", it) })
-            Log.i("DiPlay-Hotspot", "car hotspot config write: ${outcome.result}")
-            runOnUiThread {
-                carHotspotConfigStatus = when (outcome.result) {
-                    CarHotspotConfigWrite.Result.WRITTEN -> {
-                        // The car may have kept its own SSID; DiPlay must offer the iPhone the name
-                        // that is actually broadcast.
-                        outcome.ssid?.let { AirPlayPersistence.saveManualHotspotSsid(applicationContext, it) }
-                        toast(getString(R.string.settings_car_hotspot_config_effect))
-                        R.string.settings_car_hotspot_config_written
-                    }
-                    CarHotspotConfigWrite.Result.SKIPPED -> R.string.settings_car_hotspot_config_wpa3
-                    CarHotspotConfigWrite.Result.OPEN_REJECTED -> R.string.settings_car_hotspot_config_open
-                    CarHotspotConfigWrite.Result.ADB_UNAVAILABLE -> when (access) {
-                        LocalAdb.Access.NOT_APPROVED -> R.string.adb_not_approved
-                        LocalAdb.Access.UNSUPPORTED -> R.string.adb_pairing_only
-                        else -> adbOffText()
-                    }
-                    else -> R.string.settings_car_hotspot_config_failed
-                }
-                render()
-            }
-        }, "diplay-hotspot-config-write").start()
-    }
-
-    private fun launchHotspotCredentials(): HotspotCredentials? {
-        if (!CarHotspotSettings.configWrite(this)) return null
-        val ssid = AirPlayPersistence.loadManualHotspotSsid(this)
-        val passphrase = AirPlayPersistence.loadManualHotspotPassphrase(this)
-        if (ssid.isBlank()) {
-            val generated = ManualHotspotProvisioning.generate()
-            AirPlayPersistence.saveManualHotspotSsid(this, generated.ssid)
-            AirPlayPersistence.saveManualHotspotPassphrase(this, generated.passphrase)
-            AirPlayPersistence.saveManualHotspotSecurity(this, ManualHotspotSecurity.WPA2)
-            Log.i("DiPlay-Hotspot", "provisioned a generated hotspot")
-            return HotspotCredentials(generated.ssid, generated.passphrase,
-                ManualHotspotSecurity.WPA2, AirPlayPersistence.loadManualHotspotBand(this))
-        }
-        if (ManualHotspotValidation.error(ssid, passphrase) != null) return null
-        return HotspotCredentials(ssid, passphrase,
-            AirPlayPersistence.loadManualHotspotSecurity(this), AirPlayPersistence.loadManualHotspotBand(this))
-    }
-
-    private fun startupHotspotEligible(): Boolean =
-        CarHotspotSetup.shouldStartOnLaunch(applicationContext, CarPlayBackgroundSession.hasSession())
 
     private fun hotspotResultText(result: CarHotspotTethering.Result): String = getString(when (result) {
         CarHotspotTethering.Result.READY -> R.string.hotspot_control_on
@@ -2811,7 +2537,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(SETTINGS_BLOCK_GAP_DP) })
     }
 
-    /** The warning and the button that turn both DiLink 4 cluster routes off (saving the ADB route clears both). */
     private fun setupFeaturesStep(content: LinearLayout) {
         setupTitle(content, R.string.setup_features_title, getString(R.string.setup_features_description_unknown))
         val card = card()
@@ -2946,33 +2671,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 }
             }, matchButton(12, 60))
             parent.addView(label(if (detailsMissing) getString(R.string.finish_setup_save_your_hotspot_details_to_use_this_mode) else if (carHotspotOff()) getString(R.string.hotspot_details_off) else getString(R.string.hotspot_details_saved), 15, if (carHotspotOff()) WARNING else MUTED).apply { setPadding(0, dp(12), 0, 0) })
-            if (CarHotspotConfigWrite.supported()) {
-                searchIndexSink?.add(getString(R.string.settings_car_hotspot_config_title))
-                parent.addView(SettingsWidgets.createSwitchRow(
-                    context = this,
-                    label = getString(R.string.settings_car_hotspot_config_title),
-                    description = getString(R.string.settings_car_hotspot_config_description),
-                    labelSizeSp = 22f,
-                    checked = CarHotspotSettings.configWrite(this), theme = SettingsTheme.card(palette),
-                    contentDescription = getString(R.string.settings_car_hotspot_config_title),
-                    onChanged = { enabled ->
-                        if (!enabled) {
-                            CarHotspotSettings.setConfigWrite(this, false)
-                            carHotspotConfigStatus = null
-                            render()
-                            return@createSwitchRow
-                        }
-                        CarHotspotSettings.setConfigWrite(this@DiPlayActivity, true)
-                        importCarHotspotConfig()
-                    }).rowView)
-                carHotspotConfigStatus?.let { status ->
-                    parent.addView(label(getString(status), 15, MUTED).apply { setPadding(0, dp(10), 0, 0) })
-                }
-            } else {
-                parent.addView(label(getString(R.string.settings_car_hotspot_config_unsupported), 15, MUTED).apply {
-                    setPadding(0, dp(12), 0, 0)
-                })
-            }
             val join = hotspotJoinControls ?: HotspotJoinControls(this,
                 { CarPlayBackgroundSession.hasSession() }, beforeAction = { startupHotspotCancelled = true },
                 labelFactory = { label(it, 15, MUTED) }, buttonFactory = { title, click -> button(title, false, click) })
@@ -3268,16 +2966,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         AirPlayPersistence.saveManualHotspotChannel(this, 0)
         AirPlayPersistence.saveManualHotspotInterface(this, interfaceName)
         markReconnectNeeded()
-        val fromCar = importedCarHotspot == CarHotspotSavedCredentials(ssid, password, security)
-        if (CarHotspotConfigWrite.supported() && CarHotspotSettings.configWrite(this) && !fromCar) {
-            AlertDialog.Builder(this)
-                .setTitle(getString(R.string.settings_car_hotspot_config_dialog_title))
-                .setMessage(getString(R.string.settings_car_hotspot_config_dialog_save_message))
-                .setPositiveButton(getString(R.string.settings_car_hotspot_config_dialog_confirm)) { _, _ -> writeCarHotspotConfigNow() }
-                .setNegativeButton(getString(R.string.cancel), null)
-                .setOnCancelListener { render() }
-                .show()
-        }
     }
 
     private fun askHotspotCredentials(
@@ -3575,18 +3263,9 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             .show()
     }
 
-    /** The 0.2.9 Dashboard song setting, shown once: in the BYD navigation card, or under Advanced vehicle data. */
-    private fun adbOffText(): Int {
-        // #1002: on DiLink UI7.0 the developer-options switch can stay on while nothing listens on 5555.
-        val adbEnabled = Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
-        return if (adbEnabled) R.string.adb_network_not_answering else R.string.adb_off
-    }
-
     private fun hasPreciseLocation() =
         checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-    // The cluster screen is described at connection time, so a running session reconnects over
-    // its current link. The position choices need no call: getString(R.string.apply_and_reconnect) already does it.
     private fun reconnectIfRunning() {
         if (CarPlayBackgroundSession.hasSession()) connect(AirPlayPersistence.loadWirelessEnabled(this))
     }
@@ -3888,11 +3567,10 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
     }
 
     private fun carButtonControls(parent: LinearLayout) {
-        val badge = CarBrandBadge.fromKey(AirPlayPersistence.loadCarBrand(this))
         val custom = AirPlayPersistence.loadCustomAirPlayIconFile(this)?.let { BitmapFactory.decodeFile(it.absolutePath) }
         val preview = row().apply { gravity = Gravity.CENTER_VERTICAL }
         preview.addView(ImageView(this).apply {
-            setImageBitmap(custom ?: BitmapFactory.decodeResource(resources, badge.iconRawRes))
+            setImageBitmap(custom ?: BitmapFactory.decodeResource(resources, R.raw.placeholder_icon))
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = rounded(SURFACE, BORDER)
             clipToOutline = true
@@ -3901,17 +3579,11 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         val text = column()
         text.addView(label(getString(R.string.car_button_icon), 18, TEXT, true))
         text.addView(label(
-            if (custom != null) getString(R.string.car_button_icon_custom) else getString(badge.labelRes),
+            if (custom != null) getString(R.string.car_button_icon_custom) else getString(R.string.car_button_icon_default),
             14, MUTED,
         ).apply { setPadding(0, dp(6), 0, 0) })
         preview.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
         parent.addView(preview)
-        // Brand badge row sits above "Choose image" so the preset picks the badge before a custom image.
-        val brandTitle = getString(R.string.settings_car_brand_title)
-        parent.addView(button("$brandTitle · ${getString(badge.labelRes)}", false) {
-            showCarBrandPicker(badge)
-        }, settingsButtonLayout())
-        parent.addView(choiceNote(getString(R.string.settings_car_brand_summary)))
         parent.addView(button(getString(R.string.choose_image), false) {
             launchCarButtonImagePicker(
                 openDocument = { iconDocumentPicker.launch(arrayOf("image/*")) },
@@ -3919,7 +3591,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 documentPickerIsSystem = documentPickerIsSystem(),
             ).onFailure { toast(getString(R.string.this_head_unit_has_no_image_picker)) }
         }, settingsButtonLayout())
-        if (custom != null) parent.addView(button(getString(R.string.settings_car_brand_reset_image), false) {
+        if (custom != null) parent.addView(button(getString(R.string.car_button_reset_image), false) {
             AirPlayPersistence.clearCustomAirPlayIcon(this)
             refreshCarButton()
             carButtonSaved()
@@ -3932,72 +3604,14 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 carButtonSaved()
             }
         }, settingsButtonLayout())
-        if (custom != null || badge != CarBrandBadge.DEFAULT ||
-            name != AirPlayPersistence.DEFAULT_OEM_LABEL
-        ) parent.addView(
-            button(getString(R.string.settings_car_brand_reset), false) {
+        if (custom != null || name != AirPlayPersistence.DEFAULT_OEM_LABEL) parent.addView(
+            button(getString(R.string.car_button_reset_default), false) {
                 AirPlayPersistence.clearCustomAirPlayIcon(this)
-                AirPlayPersistence.saveCarBrand(this, CarBrandBadge.DEFAULT.key)
                 AirPlayPersistence.saveOemLabel(this, AirPlayPersistence.DEFAULT_OEM_LABEL)
                 refreshCarButton()
                 carButtonSaved()
             }, settingsButtonLayout())
         parent.addView(label(getString(R.string.car_button_description), 14, MUTED))
-    }
-
-    private fun showCarBrandPicker(current: CarBrandBadge) {
-        var pending = current
-        val checkedIndex = CarBrandBadge.entries.indexOf(current)
-        val dialog = appDialogBuilder().setTitle(getString(R.string.settings_car_brand_title))
-            .setSingleChoiceItems(carBrandAdapter(), checkedIndex) { _, index ->
-                pending = CarBrandBadge.entries[index]
-            }
-            .setPositiveButton(getString(R.string.save)) { _, _ ->
-                // Match choice(): saving without changing the selection does nothing.
-                if (pending == current) return@setPositiveButton
-                AirPlayPersistence.saveCarBrand(this, pending.key)
-                // The name is only replaced while it is still the default or a name a previous badge
-                // wrote. A name the user typed stays untouched.
-                val currentName = AirPlayPersistence.loadOemLabel(this)
-                if (currentName == AirPlayPersistence.DEFAULT_OEM_LABEL ||
-                    CarBrandBadge.entries.filter { it != pending }.any { badgeName(it) == currentName }
-                ) {
-                    AirPlayPersistence.saveOemLabel(this, badgeName(pending))
-                }
-                // Drop the gallery image so the new badge shows through.
-                AirPlayPersistence.clearCustomAirPlayIcon(this)
-                refreshCarButton()
-                carButtonSaved()
-            }
-            .setNegativeButton(getString(R.string.cancel), null)
-            .create()
-        dialog.prepareSingleChoiceRows()
-        dialog.show()
-    }
-
-    // The default badge keeps the literal "BYD" label rather than its settings description.
-    private fun badgeName(badge: CarBrandBadge): String =
-        if (badge == CarBrandBadge.DEFAULT) AirPlayPersistence.DEFAULT_OEM_LABEL
-        else getString(badge.labelRes)
-
-    private fun carBrandAdapter(): ListAdapter = object : ArrayAdapter<CarBrandBadge>(
-        appDialogContext(),
-        android.R.layout.simple_list_item_single_choice,
-        android.R.id.text1,
-        CarBrandBadge.entries,
-    ) {
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val view = super.getView(position, convertView, parent) as CheckedTextView
-            val badge = getItem(position)!!
-            view.text = getString(badge.labelRes)
-            val icon = BitmapDrawable(
-                resources,
-                BitmapFactory.decodeResource(resources, badge.iconRawRes),
-            ).apply { setBounds(0, 0, dp(28), dp(28)) }
-            view.setCompoundDrawablesRelative(icon, null, null, null)
-            view.compoundDrawablePadding = dp(16)
-            return view
-        }
     }
 
     private fun carButtonSaved() {
@@ -4555,7 +4169,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
             "connectWhenOpened=${DiPlayPreferences.autoConnect(appContext)}")
         appendLine("Car hotspot control: autoEnable=${CarHotspotSettings.enabled(appContext)} " +
             "writeSettings=${CarHotspotTethering.permitted(appContext)} " +
-            "bydHeadUnit=${runCatching { CarHotspotSetup.isBydHeadUnit(appContext) }.getOrNull()} " +
             "hotspotOn=${runCatching { com.shilapi.xcertplay.network.CarHotspotStatus.isEnabled(appContext) }.getOrNull()}")
         appendLine()
         appendLine(UpdateAvailability.report(appContext, System.currentTimeMillis()))
@@ -5335,13 +4948,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 !intent.hasExtra("page")
 
         private const val SESSION_END_MILLIS = 5_000L
-
-        // BYD's settings app answers sixty standard android.settings actions with an activity in its
-        // "unsupport" package instead of a real screen. It does nothing but report string/unsupport_tips
-        // ("the multimedia system does not support this operation"), and startActivity reports success
-        // when it reaches it, so reaching it cannot be told apart from a real screen by catching a throw.
-
-        // BYD's own screens. An explicit component skips intent-filter matching, so the decoy cannot
 
         private const val ADB_KEY_SAVE_WAIT_MILLIS = 500L
         private const val REPORT_VIEW_MAX_CHARS = 200_000

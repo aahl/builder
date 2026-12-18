@@ -4473,9 +4473,7 @@ open class CarPlayHostActivity : ComponentActivity() {
 
     private fun defaultAirPlayIconBytes(): ByteArray =
         // Shown in CarPlay's app list as the "back to the car" button.
-        resources.openRawResource(
-            CarBrandBadge.fromKey(AirPlayPersistence.loadCarBrand(this)).iconRawRes,
-        ).use { it.readBytes() }
+        resources.openRawResource(R.raw.placeholder_icon).use { it.readBytes() }
 
     private fun updateAirPlayIconPreview() {
         val preview = iconPreviewView ?: return
@@ -4487,13 +4485,11 @@ open class CarPlayHostActivity : ComponentActivity() {
                 AirPlayPersistence.clearCustomAirPlayIcon(this)
             }
         }
-        val badge = CarBrandBadge.fromKey(AirPlayPersistence.loadCarBrand(this))
-        val bitmap = customBitmap ?: BitmapFactory.decodeResource(resources, badge.iconRawRes)
+        val bitmap = customBitmap ?: BitmapFactory.decodeResource(resources, R.raw.placeholder_icon)
         preview.setImageBitmap(bitmap)
-        // Share the exact settings-vehicle wording: "Custom icon", else the badge's own label.
         iconStatusView?.text =
             if (customBitmap != null) getString(R.string.car_button_icon_custom)
-            else getString(badge.labelRes)
+            else getString(R.string.car_button_icon_default)
     }
 
     private fun currentActivitySize(): DisplaySize? {

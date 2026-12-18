@@ -4,11 +4,8 @@ import android.content.Context
 import android.os.Bundle
 import android.os.ResultReceiver
 import android.provider.Settings
-import com.shilapi.xcertplay.adb.AdbKeys
-import com.shilapi.xcertplay.adb.LocalAdb
 import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
@@ -38,7 +35,6 @@ object CarHotspotTethering {
         log: (String) -> Unit,
     ): Result {
         val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
-        val observedAdbState = AtomicReference<Boolean?>()
         val startReflection: (ResultReceiver) -> Unit = { receiver ->
             try {
                 PlatformTetheringStart.start(context, receiver, log)
@@ -48,30 +44,12 @@ object CarHotspotTethering {
                 throw error
             }
         }
-        val startAdb: () -> Boolean = {
-            val client = AtomicReference<LocalAdb?>()
-            CarHotspotAdbFallback.bounded(deadline, isCancelled,
-                abort = { client.get()?.cancelPendingOperations() }) {
-                val adb = LocalAdb(AdbKeys.load(context))
-                client.set(adb)
-                adb.use {
-                    val access = if (isCancelled() || Thread.currentThread().isInterrupted || System.nanoTime() >= deadline) null
-                        else adb.connect(mayAsk = false)
-                    if (access != null && access != LocalAdb.Access.READY) log("car hotspot: ADB access=$access")
-                    if (access != LocalAdb.Access.READY) false
-                    else CarHotspotAdbFallback.start(deadline, isCancelled,
-                        state = { CarHotspotStatus.isEnabled(context) }, shell = adb::shell, log = log,
-                        helper = shellTetheringHelper(context))
-                        .also { if (it) observedAdbState.set(true) }
-                }
-            }
-        }
         return enableUntil(
             deadline,
             isCancelled,
             { permitted(context) },
-            stateWithAdbObservation({ CarHotspotStatus.isEnabled(context) }, observedAdbState),
-            startFallback = startAdb,
+            { CarHotspotStatus.isEnabled(context) },
+            startFallback = null,
             start = startReflection,
         ).also {
             if (it != Result.READY && it != Result.CANCELLED)
@@ -80,20 +58,11 @@ object CarHotspotTethering {
         }
     }
 
-    /** The shell's own tethering call ([CarHotspotStartMain]), for firmware without a hotspot command. */
-    private fun shellTetheringHelper(context: Context): String = CarHotspotStartMain.command(context.applicationInfo.sourceDir)
-
     internal fun describe(error: Throwable): String {
         val cause = (error as? InvocationTargetException)?.targetException ?: error
         val reason = cause.javaClass.simpleName + (cause.message?.let { ": ${it.take(100)}" } ?: "")
         return if (cause === error) reason else "${error.javaClass.simpleName} caused by $reason"
     }
-
-    /** An ADB observation supplements hidden platform status, but never overrides a current off state. */
-    internal fun stateWithAdbObservation(
-        platformState: () -> Boolean?,
-        observation: AtomicReference<Boolean?>,
-    ): () -> Boolean? = { platformState() ?: observation.get() }
 
     internal fun enable(
         timeoutMillis: Long,

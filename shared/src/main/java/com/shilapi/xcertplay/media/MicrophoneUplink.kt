@@ -49,9 +49,6 @@ internal class MicrophoneUplink(
     private val recorderFactory: MicrophoneRecorderFactory = PlatformMicrophoneRecorders,
     /** The pause before each new recorder that [recover] builds; its size is how many it builds per failure. */
     private val rebuildBackoffMillis: List<Long> = REBUILD_BACKOFF_MILLIS,
-    private val geelyHeadUnit: () -> Boolean = { false },
-    /** Whether the car's phone audio state handles CarPlay calls. */
-    private val carPhoneState: () -> Boolean = { false },
     /** The audio mode a call's [MicrophoneCaptureCheck] reads; null when unknown. */
     private val audioMode: () -> Int? = { audioManager?.mode },
     /** The clock of a call's [MicrophoneCaptureCheck], so tests can run a recorder slower than real time. */
@@ -109,11 +106,7 @@ internal class MicrophoneUplink(
         }
 
         val source = when {
-            config.audioType == TELEPHONY -> telephonyMicrophoneSource(
-                speakerphoneCall = speakerphoneCall,
-                carPhoneState = carPhoneState(),
-                geelyHeadUnit = geelyHeadUnit(),
-            )
+            config.audioType == TELEPHONY -> telephonyMicrophoneSource(speakerphoneCall)
             config.audioType == "speechrecognition" ->
                 MediaRecorder.AudioSource.VOICE_RECOGNITION
             else -> MediaRecorder.AudioSource.MIC
@@ -243,12 +236,6 @@ internal class MicrophoneUplink(
     }
 
     private fun voiceEffects(sessionId: Int): List<AudioEffect> {
-        if (carPhoneState()) {
-            // In the car's phone audio state its own processing handles echo and noise, and was only measured
-            // with the platform effects off.
-            effectDecision("effects left to the car's phone audio state")
-            return emptyList()
-        }
         var aec: AudioEffect? = null
         if (echoCanceller != null) {
             // VOICE_COMMUNICATION can enable AEC by default. Keep its controller alive and
@@ -537,7 +524,7 @@ internal class MicrophoneUplink(
     private fun leaveRejectedRecognitionSource() {
         if (source != MediaRecorder.AudioSource.VOICE_RECOGNITION) return
         recognitionRejected = true
-        source = if (communicationCaptureFailed && !carPhoneState()) {
+        source = if (communicationCaptureFailed) {
             MediaRecorder.AudioSource.MIC
         } else {
             MediaRecorder.AudioSource.VOICE_COMMUNICATION
@@ -602,22 +589,12 @@ internal class MicrophoneUplink(
         return null
     }
 
-    /**
-     * The source after a call's recorder stayed slow or silent: VOICE_RECOGNITION, which recorded Siri at full rate
-     * with sound on the #1172 head unit, or MIC where this unit refused VOICE_RECOGNITION. Geely/Lynk firmware only
-     * records from VOICE_COMMUNICATION, and the car's phone audio state mutes MIC, so neither gets a new source.
-     */
-    private fun captureFallbackSource(): Int? {
-        val micAllowed = !carPhoneState()
-        return when (source) {
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION -> when {
-                !recognitionRejected -> MediaRecorder.AudioSource.VOICE_RECOGNITION
-                micAllowed -> MediaRecorder.AudioSource.MIC
-                else -> null
-            }
-            MediaRecorder.AudioSource.VOICE_RECOGNITION -> if (micAllowed) MediaRecorder.AudioSource.MIC else null
-            else -> null
-        }
+    /** The source after a call's recorder stayed slow or silent: VOICE_RECOGNITION, or MIC where it was refused. */
+    private fun captureFallbackSource(): Int? = when (source) {
+        MediaRecorder.AudioSource.VOICE_COMMUNICATION ->
+            if (!recognitionRejected) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC
+        MediaRecorder.AudioSource.VOICE_RECOGNITION -> MediaRecorder.AudioSource.MIC
+        else -> null
     }
 
     /**
@@ -847,15 +824,8 @@ internal class MicrophoneUplink(
     }
 }
 
-/**
- * The recorder source for a CarPlay call. While DiPlay holds the car's phone audio state the car's call
- * processing is on for every source, but VOICE_COMMUNICATION then clips (about a fifth of the samples on a
- * Han) and the plain microphone source is muted. VOICE_RECOGNITION, which is also what the stock CarPlay
- * service ends up with, gives a normal level with no clipping, and the car still suppresses the far end's
- * echo on it. Geely/Lynk head units record silence on VOICE_RECOGNITION, so they keep the old choice.
- */
-internal fun telephonyMicrophoneSource(speakerphoneCall: Boolean, carPhoneState: Boolean, geelyHeadUnit: Boolean): Int = when {
-    carPhoneState && !geelyHeadUnit -> MediaRecorder.AudioSource.VOICE_RECOGNITION
+/** The recorder source for a CarPlay call: speakerphone uses the plain microphone, otherwise voice communication. */
+internal fun telephonyMicrophoneSource(speakerphoneCall: Boolean): Int = when {
     speakerphoneCall -> MediaRecorder.AudioSource.MIC
     else -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
 }

@@ -34,26 +34,22 @@ object SettingsBackupCodec {
         "speech_without_8_16_khz", "car_bluetooth_audio", "car_music_link_drop", "call_echo_cancellation", "call_voice_filter",
         "call_speakerphone", "call_media_output",
         "smooth_video", "direct_video_output", "low_latency_decoder", "mtk_decoder_tuning", "fps_counter",
-        "adb_cluster_activity_enabled", "platform21_cluster_enabled", "center_map_overlay", "center_map_auto_hide",
-        "center_map_follows_dashboard", "settings_gesture_fingers", "display_width_physical_mm",
+        "settings_gesture_fingers", "display_width_physical_mm",
         "display_physical_size_basis", "right_hand_drive", "hide_top_bar", "hide_bottom_bar",
         "temporary_system_bars",
         "harman_fullscreen", "carplay_same_task", "safe_area_draw_outside", "main_display_disable_safe_area",
         "declare_automatic_appearance",
         "black_corner_radius_dp", "fit_screen_shape",
-        "adapt_pip_resolution", "auto_start_on_boot", "bt_suspend_during_carplay", "hide_byd_call_popup",
-        "launcher_bubble", "launcher_bubble_size",
-        "bt_suspend_delay_seconds", "location_reporting_enabled", "external_controller", "usb_charging_current",
+        "adapt_pip_resolution", "auto_start_on_boot", "location_reporting_enabled", "external_controller", "usb_charging_current",
     )
 
     /** Families of layout settings with many keys and nothing sensitive in them. */
-    private val AIRPLAY_PREFIXES = listOf("cluster_", "carplay_night_")
+    private val AIRPLAY_PREFIXES = listOf("carplay_night_")
 
     // The main file's getBoolean / getInt / getString keys. A key that is not stored yet has no type
     // to compare with, so an untyped guess on import could write a value that later crashes its reader
     // (getString throws on an Int just as getBoolean / getInt do on a String). The three fixed
-    // carplay_night_ keys below are declared too; the rest of that family and the cluster_ family build
-    // keys at runtime (cluster_safe_area_<WxH>, cluster_music_*), so they still rely on inference.
+    // carplay_night_ keys below are declared too; the rest of that family builds keys at runtime.
     private val AIRPLAY_BOOLEAN_KEYS = setOf(
         "hevc_enabled", "hevc_software_decoder",
         "advanced_audio_channel_mapping", "audio_focus_enabled", "audio_focus_auto_yield",
@@ -62,14 +58,10 @@ object SettingsBackupCodec {
         "speech_without_8_16_khz", "car_bluetooth_audio", "car_music_link_drop", "call_echo_cancellation",
         "call_voice_filter", "call_speakerphone", "call_media_output",
         "smooth_video", "direct_video_output", "low_latency_decoder", "mtk_decoder_tuning", "fps_counter",
-        "adb_cluster_activity_enabled", "platform21_cluster_enabled",
-        "center_map_overlay", "center_map_auto_hide", "center_map_follows_dashboard",
         "right_hand_drive", "hide_top_bar", "hide_bottom_bar", "temporary_system_bars",
         "harman_fullscreen", "carplay_same_task", "safe_area_draw_outside",
         "main_display_disable_safe_area", "declare_automatic_appearance", "fit_screen_shape",
-        "adapt_pip_resolution", "auto_start_on_boot", "bt_suspend_during_carplay",
-        "hide_byd_call_popup", "launcher_bubble",
-        "location_reporting_enabled", "external_controller",
+        "adapt_pip_resolution", "auto_start_on_boot",
     )
     private val AIRPLAY_INT_KEYS = setOf(
         "ui_scale_percent", "display_scale_tenths", "display_scale_percent",
@@ -78,7 +70,7 @@ object SettingsBackupCodec {
         "manual_hotspot_channel", "ambient_lux_threshold", "display_fps",
         "media_buffer_ms", "wired_media_buffer_ms", "ambient_delay_seconds",
         "settings_gesture_fingers", "display_width_physical_mm",
-        "black_corner_radius_dp", "launcher_bubble_size", "bt_suspend_delay_seconds",
+        "black_corner_radius_dp",
         // Fixed keys of the carplay_night_ prefix family.
         "carplay_night_start_minute", "carplay_night_end_minute",
     )
@@ -98,7 +90,6 @@ object SettingsBackupCodec {
         "default_connection_mode",
         "settings_force_full_layout",
         "app_appearance_button",
-        "byd_vehicle_advanced",
         "picture_controls",
         "settings_gesture_fingers",
     )

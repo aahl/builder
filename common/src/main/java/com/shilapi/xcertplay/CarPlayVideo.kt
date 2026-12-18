@@ -15,7 +15,6 @@ import android.widget.Toast
 import com.shilapi.xcertplay.airplay.CarPlayMediaButton
 import com.shilapi.xcertplay.airplay.VideoInCar
 import com.shilapi.xcertplay.host.R
-import com.shilapi.xcertplay.hud.BydNavigationOutputs
 import com.shilapi.xcertplay.orchestration.CarPlayController
 import com.shilapi.xcertplay.orchestration.CarPlayVideoListener
 import java.util.concurrent.CompletableFuture
@@ -103,7 +102,7 @@ internal object CarPlayVideo : CarPlayVideoListener {
             VideoDiagnostics.iphoneLoaded(scheme, status, bytes, redirect), warn = failed)
     }
 
-    override fun readParked(): Boolean? = appContext?.let(BydNavigationOutputs::parked)
+    override fun readParked(): Boolean? = null
 
     override fun usesIphoneNetworkForVideo(): Boolean =
         appContext?.let(AirPlayPersistence::loadVideoUseIphoneNetwork) == true
@@ -141,15 +140,10 @@ internal object CarPlayVideo : CarPlayVideoListener {
         }
     }
 
-    override fun gearUnreadableReason(): String? = BydNavigationOutputs.gearUnreadable()?.report
+    override fun gearUnreadableReason(): String? = null
 
     /** An unreadable gear keeps video off; Home and the report say why until the gear reads again (#1180). */
-    override fun onGearObserved(parked: Boolean?) {
-        val context = appContext ?: return
-        if (parked != null) return LastConnectionProblem.clearVideoGear(context)
-        val unreadable = BydNavigationOutputs.gearUnreadable()
-        LastConnectionProblem.videoGearUnreadable(context, unreadable?.adb, unreadable?.replied == true)
-    }
+    override fun onGearObserved(parked: Boolean?) = Unit
 
     override fun onVideoUiRequested() {
         main.post { show() }

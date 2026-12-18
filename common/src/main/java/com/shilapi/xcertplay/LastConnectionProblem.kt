@@ -7,7 +7,6 @@ import android.provider.Settings
 import androidx.annotation.StringRes
 import com.shilapi.xcertplay.adb.LocalAdb
 import com.shilapi.xcertplay.host.R
-import com.shilapi.xcertplay.hud.BydOutputSettings
 import com.shilapi.xcertplay.network.WirelessStartupFailure
 import com.shilapi.xcertplay.orchestration.CarPlayStatus
 import com.shilapi.xcertplay.orchestration.ConnectionFailureCause
@@ -132,12 +131,10 @@ internal object LastConnectionProblem {
         val token = prefs.getString(KEY_VIDEO, null) ?: return null
         val problem = VideoGearProblem.parse(token)
         val at = prefs.getLong(KEY_VIDEO_AT, -1)
-        if (problem == null || at < 0 || !BydOutputSettings.videoWhileParked(context)) {
+        if (problem == null || at < 0) {
             clearVideoGear(context)
             return null
         }
-        // A vehicle mode without a gear reading runs no gate; hide the record until the gate runs again.
-        if (!BydOutputSettings.videoWhileParkedActive(context)) return null
         return VideoRecord(problem, at)
     }
 

@@ -1,7 +1,6 @@
 package com.shilapi.xcertplay
 
 import android.content.Context
-import com.shilapi.xcertplay.hud.BydOutputSettings
 
 /**
  * Settings lines for the diagnostic report header that issues needed and reports lacked: call audio
@@ -14,13 +13,11 @@ internal object DiagnosticSettingsReport {
     fun lines(context: Context): List<String> = listOf(
         callSettings(context),
         "Multi-window resolution: adapt_pip_resolution=${AirPlayPersistence.loadAdaptPipResolution(context)}",
-        BydOutputSettings.clusterSongDiagnosticReport(context),
         StartupPhonePicker.diagnosticLine(DiPlayPreferences.askWhichIphone(context)),
     )
 
     fun callSettings(context: Context): String =
         "Call settings: call_echo_cancellation=${AirPlayPersistence.loadCallEchoCancellation(context)} " +
-            "phone_audio_route=${BydOutputSettings.phoneAudioRoute(context)} " +
             "call_speakerphone=${AirPlayPersistence.loadCallSpeakerphone(context)} " +
             "call_media_output=${AirPlayPersistence.loadCallMediaOutput(context)} " +
             "bt_suspend_during_carplay=${AirPlayPersistence.loadBtSuspendDuringCarplay(context)} " +

@@ -39,7 +39,6 @@ import com.shilapi.xcertplay.airplay.VideoResourceFile
 import com.shilapi.xcertplay.airplay.VideoResourceStore
 import com.shilapi.xcertplay.airplay.spoolVideoResource
 import com.shilapi.xcertplay.airplay.VideoPlaybackDelivery
-import com.shilapi.xcertplay.hud.BydNavigationOutputs
 import com.shilapi.xcertplay.iap2.session.Iap2Session
 import com.shilapi.xcertplay.mfi.Iap2MfiAuthenticationClient
 import com.shilapi.xcertplay.mfi.MfiAuthenticationClient
@@ -208,8 +207,6 @@ class CarPlayController(
             "A location provider is required when location reporting is enabled"
         }
         WifiScanPause.restoreIfNeeded(context.applicationContext)
-        BydNavigationOutputs.start(context.applicationContext)
-        BydNavigationOutputs.setClusterStreamControl(::applyClusterUi)
     }
 
     private enum class Phase { IDLE, MFI, WIRELESS, IPHONE, REENUMERATION, DATAPATHS, CONTROL }
@@ -271,14 +268,6 @@ class CarPlayController(
     @Volatile private var mux: Iap2UsbMuxHost? = null
     @Volatile private var csm: Iap2Session? = null
     @Volatile private var activeSession: AirPlaySession? = null
-    @Volatile private var requestedDashboardUrl: String? = airPlayConfig.cluster?.initialUrl
-    private val clusterUiLock = Any()
-    private var clusterUiStream: Pair<AirPlaySession, Int>? = null
-    private var clusterUiShown = true
-    // Immutable snapshots keep accessibility key filtering away from the network-writing UI lock.
-    @Volatile private var clusterUiVisibility: Pair<Pair<AirPlaySession, Int>, Boolean>? = null
-    @Volatile private var dashboardMapOutputVisible = false
-    private val dashboardMapEpoch = AtomicInteger()
     private val playbackStatus = com.shilapi.xcertplay.media.CarPlayPlaybackStatus()
 
     private val albumReplayLock = Any()
@@ -306,9 +295,6 @@ class CarPlayController(
     @Volatile private var videoGate: VideoInCarGate? = null
     /** Android's own Wi-Fi station while a wired session runs (#1233). */
     @Volatile private var wifiStationWatch: com.shilapi.xcertplay.network.WifiStationWatch? = null
-    /** The iPhone's route guidance during the current session, summarized when it ends (#1196). */
-    private val routeGuidance = com.shilapi.xcertplay.hud.RouteGuidanceTally()
-    private val routeGuidanceSession = AtomicBoolean(false)
 
     /** Answers the iPhone on a video in car remote control session; a network write, any thread. */
     fun sendVideoMessage(streamId: Long, message: Map<String, Any?>): Boolean =
@@ -413,9 +399,6 @@ class CarPlayController(
             if (currentCornerMask?.session !== session) currentCornerMask = null
             val replacement = activeSession !== session
             if (replacement) {
-                routeGuidanceSession.set(true)
-                BydNavigationOutputs.start(appContext)
-                BydNavigationOutputs.carPlaySessionStarted()
                 // The gear may have changed since /info.
                 if (videoListener != null) {
                     val delivery = session.setVideoPlaybackAllowed(VideoInCar.allowed)
@@ -423,7 +406,6 @@ class CarPlayController(
                 }
             }
             activeSession = session
-            if (replacement) restoreDashboardContent(session)
             debugLog(
                 "AirPlay session active controller=${session.controllerId ?: "unknown"} " +
                     "peer=${session.host}",
@@ -435,9 +417,7 @@ class CarPlayController(
             if (currentCornerMask?.session === session) currentCornerMask = null
             if (activeSession === session) {
                 activeSession = null
-                finishRouteGuidance()
                 synchronized(albumReplayLock) { initialArtworkReplay = null }
-                BydNavigationOutputs.endNow(preserveTurnOverlay = !closed && config.transport == CarPlayTransport.WIRELESS)
                 videoListener?.onVideoSessionEnded()
                 synchronized(playbackStatus) {
                     val wasPlaying = playbackStatus.playing
@@ -567,8 +547,6 @@ class CarPlayController(
         }
         connectionDiagnostic("start transport=${config.transport}")
         if (!hasRequiredUsbService()) return
-        // Lines from outputs that started with the app, before this log existed, arrive as their current state.
-        com.shilapi.xcertplay.hud.NavigationOutputLog.attach(this) { debugLog(it) }
         if (config.transport == CarPlayTransport.WIRED && wifiStationWatch == null) {
             wifiStationWatch = com.shilapi.xcertplay.network.WifiStationWatch(appContext) { connectionDiagnostic(it) }
                 .also { it.start() }
@@ -699,47 +677,6 @@ class CarPlayController(
     }
 
     /** Sends one CarPlay media-button press (an [com.shilapi.xcertplay.airplay.AirPlayHid] media index). */
-    /** The host reports its physical cluster surface independently of the centre-map pause policy. */
-    fun setDashboardMapOutputVisible(visible: Boolean) {
-        val next = visible && !closed
-        if (dashboardMapOutputVisible == next) return
-        dashboardMapOutputVisible = next
-        dashboardMapEpoch.incrementAndGet()
-    }
-
-    /** Immutable stream geometry retained when a new host adopts this background controller. */
-    fun configuredClusterSize(): Pair<Int, Int>? = airPlayConfig.cluster?.let { it.widthPixels to it.heightPixels }
-
-    /** A visible physical map and its session/stream generation; null for a paused/virtual/turn-card route. */
-    fun dashboardMapRoute(): Any? {
-        val session = activeSession ?: return null
-        val content = session.clusterContentRoute() ?: return null
-        val stream = content.first
-        val route = session to stream
-        val visibility = clusterUiVisibility
-        val shown = visibility?.takeIf { it.first == route }?.second ?: true
-        if (!DashboardMapEligibility.permits(content.second,
-                dashboardMapOutputVisible, stream, shown, closed)) return null
-        return Triple(session, stream, dashboardMapEpoch.get() to content.third)
-    }
-
-    /** Whether the wheel can currently control the visible dashboard map. */
-    fun dashboardMapStreaming(): Boolean = dashboardMapRoute() != null
-
-    /** One zoom step for the dashboard map, as the car's own zoom controls send it. */
-    fun zoomDashboardMap(zoomIn: Boolean): Boolean {
-        val route = dashboardMapRoute() ?: return false
-        val session = activeSession ?: return false
-        return try {
-            touchExecutor.execute {
-                if (activeSession === session && dashboardMapRoute() == route) session.changeMapZoomLevel(zoomIn)
-            }
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
     /** Opens Siri on the iPhone, as the car's voice button does in CarPlay. */
     fun requestSiri(): Boolean {
         if (closed) return false
@@ -812,7 +749,6 @@ class CarPlayController(
             closed = true
             // Order cancellation with address-preference commits and generation replacement.
             wirelessGeneration.incrementAndGet()
-            dashboardMapOutputVisible = false
         }
         // A wired setup step can fail after disconnect. Still run the remaining cleanup.
         fun closeSetupStep(name: String, close: () -> Unit) {
@@ -837,10 +773,6 @@ class CarPlayController(
             wifiStationWatch?.close()
             wifiStationWatch = null
         }
-        closeSetupStep("route guidance") { finishRouteGuidance() }
-        closeSetupStep("navigation output log") { com.shilapi.xcertplay.hud.NavigationOutputLog.detach(this) }
-        closeSetupStep("BYD navigation") { BydNavigationOutputs.endNow() }
-        closeSetupStep("cluster stream") { BydNavigationOutputs.clearClusterStreamControl(::applyClusterUi) }
         closeSetupStep("USB receivers") { closeReceivers() }
         availabilityPollGeneration.incrementAndGet()
         permissionPollGeneration += 1
@@ -894,95 +826,6 @@ class CarPlayController(
         }
     }
 
-    /**
-     * Switches what the dashboard shows to another of the iPhone's cluster contents without reconnecting;
-     * a paused map stays paused and comes back with the new content. Completion reports delivery
-     * or a retained paused selection; the settings UI can reconnect when delivery fails.
-     */
-    fun showDashboardContent(url: String, onComplete: (Boolean) -> Unit) {
-        val session = activeSession
-        val stream = session?.clusterStream ?: 0
-        if (closed || session == null || stream <= 0) {
-            onComplete(false)
-            return
-        }
-        try {
-            touchExecutor.execute {
-                val sent = synchronized(clusterUiLock) {
-                    if (closed || activeSession !== session || session.clusterStream != stream) {
-                        return@synchronized false
-                    }
-                    // A cluster stream DiPlay has not paused yet starts with the map drawn.
-                    val shown = clusterUiShown || clusterUiStream != session to stream
-                    val delivered = session.setClusterUrl(url, send = shown)
-                    val sent = delivered && !closed && activeSession === session && session.clusterStream == stream
-                    // The wheel zoom follows what the dashboard shows now, so zoom mode starts over.
-                    if (sent) {
-                        requestedDashboardUrl = url
-                        dashboardMapEpoch.incrementAndGet()
-                    }
-                    debugLog("Dashboard content: $url sent=$sent")
-                    sent
-                }
-                onComplete(sent)
-            }
-        } catch (_: java.util.concurrent.RejectedExecutionException) {
-            onComplete(false)
-        }
-    }
-
-    /** A new phone inherits the last accepted selection; all command work stays off its listener. */
-    private fun restoreDashboardContent(session: AirPlaySession) {
-        try {
-            touchExecutor.execute {
-                synchronized(clusterUiLock) {
-                    if (closed || activeSession !== session) return@synchronized
-                    val url = requestedDashboardUrl ?: return@synchronized
-                    val stream = session.clusterStream
-                    val shown = clusterUiShown || clusterUiStream != session to stream
-                    val restored = session.restoreClusterUrl(url, send = shown)
-                    if (restored && !closed && activeSession === session && session.clusterStream == stream && stream > 0) {
-                        dashboardMapEpoch.incrementAndGet()
-                    }
-                }
-            }
-        } catch (_: java.util.concurrent.RejectedExecutionException) {
-            // Closing the controller also discards the pending restore.
-        }
-    }
-
-    // Each new cluster stream starts with the map drawn (its initialURL); send only real changes.
-    private fun applyClusterUi(requestedShown: Boolean) = synchronized(clusterUiLock) {
-        val shown = requestedShown && !com.shilapi.xcertplay.airplay.ClusterPlayerSettings.enabled(appContext)
-        val session = activeSession ?: return@synchronized
-        val stream = session.clusterStream.takeIf { it > 0 } ?: return@synchronized
-        if (clusterUiStream != session to stream) {
-            clusterUiStream = session to stream
-            clusterUiShown = true
-            clusterUiVisibility = (session to stream) to true
-        }
-        if (shown == clusterUiShown && (!shown || session.clusterUrl() != null)) return@synchronized
-        if (session.setClusterUiShown(shown)) {
-            clusterUiShown = shown
-            clusterUiVisibility = (session to stream) to shown
-            dashboardMapEpoch.incrementAndGet()
-            debugLog("Cluster map: ${if (shown) "showUI, the cluster shows the map" else "stopUI, the cluster hides the map"}")
-        }
-    }
-
-    /** One summary line per session that became active: what route guidance the iPhone sent (#1196). */
-    private fun finishRouteGuidance() {
-        if (!routeGuidanceSession.compareAndSet(true, false)) return
-        try {
-            debugLog(routeGuidance.finish(
-                com.shilapi.xcertplay.hud.BydOutputSettings.enabled(appContext),
-                com.shilapi.xcertplay.hud.BydOutputSettings.navigationReceivers(appContext),
-            ))
-        } catch (error: RuntimeException) {
-            Log.w(IphoneCarPlayConfiguration.TAG, "route guidance summary failed", error)
-        }
-    }
-
     /** Waits for USB, iAP2, MFi and VPN teardown; intended for a non-main lifecycle thread. */
     fun awaitClosed(timeoutMillis: Long): Boolean {
         require(timeoutMillis >= 0) { "timeoutMillis must not be negative" }
@@ -995,10 +838,7 @@ class CarPlayController(
         }
     }
 
-    // HUD (SOME/IP) and cluster (AMap broadcast) keep separate state so one failing cannot stall the other.
     private fun onRouteFrame(frame: com.shilapi.xcertplay.iap2.wire.Iap2Frame) {
-        routeGuidance.accept(frame.messageId, frame.payload)
-        BydNavigationOutputs.onFrame(frame)
         synchronized(playbackStatus) {
             val previousPlaying = playbackStatus.playing
             playbackStatus.acceptUpdate(frame)?.let { it to (it.playing != previousPlaying) }

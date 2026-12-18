@@ -2,12 +2,10 @@ package com.shilapi.xcertplay
 
 import android.content.Context
 import android.media.AudioManager
-import com.shilapi.xcertplay.hud.BydNavigationOutputs
 
 /** True while a CarPlay call is active or Android is in a call audio mode. */
 internal fun inCall(context: Context): Boolean =
-    BydNavigationOutputs.carPlayCall() != null ||
-        (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.mode.let {
+    (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.mode.let {
             it != null && it != AudioManager.MODE_NORMAL
         }
 

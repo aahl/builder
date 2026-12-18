@@ -55,18 +55,6 @@ internal class ClusterMapPresentation(
     var mapVisible = true
         private set
 
-    private val projectionHandler = Handler(Looper.getMainLooper())
-    private val projectionWatchdog = ClusterProjectionWatchdog()
-    private val projectionTick = object : Runnable {
-        override fun run() {
-            if (projectionWatchdog.onStatus(GeelyClusterProjection.status())) {
-                Log.i(TAG, "cluster projection was taken away; asking for it again")
-                if (GeelyClusterProjection.set(true, context)) projectionWatchdog.assertedProjection()
-            }
-            projectionHandler.postDelayed(this, PROJECTION_TICK_MILLIS)
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val size = sizeOf(display)
@@ -168,34 +156,6 @@ internal class ClusterMapPresentation(
         })
     }
 
-    override fun onStart() {
-        super.onStart()
-        // On the Geely head unit the cluster keeps its factory layer over Android's display 2
-        // until the DIM service is asked to project; the stock map does the same.
-        if (!GeelyClusterDisplay.supported()) return
-        projectionWatchdog.reset()
-        if (GeelyClusterProjection.set(true, context)) projectionWatchdog.assertedProjection()
-        // That switch belongs to the head unit, not to DiPlay: waking the stock map moves the
-        // projection there and its session end turns the switch off, with no display callback and
-        // no onStop here to notice. Watch the state for as long as this presentation is up.
-        projectionHandler.removeCallbacks(projectionTick)
-        projectionHandler.postDelayed(projectionTick, PROJECTION_TICK_MILLIS)
-    }
-
-    override fun onStop() {
-        if (GeelyClusterDisplay.supported()) {
-            projectionHandler.removeCallbacks(projectionTick)
-            // Hand the projection back only while DiPlay still holds it. The switch is head-unit-wide
-            // and the stock map drives it too, so when the map owns the cluster (the wheel key woke
-            // it) switching it off here would take the map off the cluster as well. Read it back
-            // first: the last readings decide, and this final one is the freshest evidence.
-            val handBack = projectionWatchdog.shouldHandBack(GeelyClusterProjection.status())
-            if (handBack) GeelyClusterProjection.set(false, context)
-            projectionWatchdog.reset()
-        }
-        super.onStop()
-    }
-
     /**
      * Cross-fades the waiting placeholder over the live map. TextureView can also fade the
      * video; legacy SurfaceView stays visible under the placeholder to preserve its surface.
@@ -263,12 +223,6 @@ internal class ClusterMapPresentation(
             if (name == null) {
                 // Never replace a missing 5.1 side layer with a full-screen display.
                 if (DiLink51ClusterLayout.supported()) return null
-                if (GeelyClusterDisplay.supported()) {
-                    return displays.firstOrNull { display ->
-                        val size = sizeOf(display)
-                        GeelyClusterDisplay.matches(display, size.x, size.y)
-                    }
-                }
                 return displays.firstOrNull { display ->
                     val size = sizeOf(display)
                     DiLink4ClusterDisplay.accepts(display.name, size.x, size.y)

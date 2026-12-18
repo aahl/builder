@@ -19,7 +19,6 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicBoolean
-import com.shilapi.xcertplay.network.GeelyHeadUnit
 import com.shilapi.xcertplay.telecom.PhoneAudioRoute
 
 /**
@@ -51,7 +50,7 @@ internal class MicrophoneUplink(
     private val recorderFactory: MicrophoneRecorderFactory = PlatformMicrophoneRecorders,
     /** The pause before each new recorder that [recover] builds; its size is how many it builds per failure. */
     private val rebuildBackoffMillis: List<Long> = REBUILD_BACKOFF_MILLIS,
-    private val geelyHeadUnit: () -> Boolean = { GeelyHeadUnit.detected },
+    private val geelyHeadUnit: () -> Boolean = { false },
     /** Whether the car's phone audio state handles CarPlay calls; see [PhoneAudioRoute.carPlayCallsUseCarAudio]. */
     private val carPhoneState: () -> Boolean = { PhoneAudioRoute.carPlayCallsUseCarAudio() },
     /** The audio mode a call's [MicrophoneCaptureCheck] reads; null when unknown. */
@@ -116,14 +115,8 @@ internal class MicrophoneUplink(
                 carPhoneState = carPhoneState(),
                 geelyHeadUnit = geelyHeadUnit(),
             )
-            // The Geely/Lynk head unit only opens the microphone for the voice-communication
-            // source; its voice-recognition source records silence, so Siri never hears.
             config.audioType == "speechrecognition" ->
-                if (geelyHeadUnit()) {
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION
-                } else {
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION
-                }
+                MediaRecorder.AudioSource.VOICE_RECOGNITION
             else -> MediaRecorder.AudioSource.MIC
         }
         stats.useSource(source)
@@ -616,7 +609,6 @@ internal class MicrophoneUplink(
      * records from VOICE_COMMUNICATION, and the car's phone audio state mutes MIC, so neither gets a new source.
      */
     private fun captureFallbackSource(): Int? {
-        if (geelyHeadUnit()) return null
         val micAllowed = !carPhoneState()
         return when (source) {
             MediaRecorder.AudioSource.VOICE_COMMUNICATION -> when {
@@ -639,7 +631,7 @@ internal class MicrophoneUplink(
      */
     private fun fallBackFromCommunicationSource() {
         if (config.audioType != TELEPHONY || source != MediaRecorder.AudioSource.VOICE_COMMUNICATION) return
-        if (failedCommunicationRecorders < FALLBACK_AFTER_FAILED_RECORDERS || geelyHeadUnit() || recognitionRejected) return
+        if (failedCommunicationRecorders < FALLBACK_AFTER_FAILED_RECORDERS || recognitionRejected) return
         Log.w(TAG, "microphone call source falls back to VOICE_RECOGNITION after $failedCommunicationRecorders failed recorders")
         stats.sourceFallback(
             from = source,

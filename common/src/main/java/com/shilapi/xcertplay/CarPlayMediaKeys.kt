@@ -91,7 +91,6 @@ internal object CarPlayMediaKeys {
         controller = next
         // Read once per connection, as the session's audio setup reads it.
         carBluetoothAudio = AirPlayPersistence.loadCarBluetoothAudio(context.applicationContext)
-        GeelyWheelKeys.start(context)
         com.shilapi.xcertplay.media.AmbientMusicController.claimPlaybackOwner(next)
         next.playbackListener = { playing ->
             com.shilapi.xcertplay.media.AmbientMusicController.phonePlaybackChanged(next, playing)
@@ -113,7 +112,6 @@ internal object CarPlayMediaKeys {
         expected.nowPlayingListener = null
         expected.artworkListener = null
         controller = null
-        GeelyWheelKeys.stop()
         releaseLocked()
     }
 

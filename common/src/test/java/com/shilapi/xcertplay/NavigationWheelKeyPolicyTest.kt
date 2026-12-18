@@ -18,7 +18,7 @@ class NavigationWheelKeyPolicyTest {
     @Test fun onlyTheSixVolumeKeysHaveAStep() {
         assertEquals(listOf(24, 291, 307), (0..400).filter { NavigationWheelKeyPolicy.volumeStep(it) == 1 })
         assertEquals(listOf(25, 292, 308), (0..400).filter { NavigationWheelKeyPolicy.volumeStep(it) == -1 })
-        assertNull(NavigationWheelKeyPolicy.volumeStep(GeelyWheelKeyCodes.KEY_VOICE_ASSIST))
+        assertNull(NavigationWheelKeyPolicy.volumeStep(200231))
     }
 
     @Test fun handlesConfirmedDirectionsAndEachRepeatOnce() {

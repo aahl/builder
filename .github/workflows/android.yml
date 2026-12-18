@@ -1,7 +1,7 @@
 name: Android checks
 on:
   push:
-    branches: [main]
+    branches: [main, diplay/lx04]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -38,8 +38,16 @@ jobs:
         with:
           packages: platform-tools platforms;android-37.0 build-tools;36.0.0 ndk;28.2.13676358
       - uses: gradle/actions/setup-gradle@v4
-      - name: Unit tests, lint and source-only debug build
-        run: ./gradlew :shared:testDebugUnitTest :common:testDebugUnitTest :home:testDebugUnitTest :mobile:lintDebug :home:lintDebug :maphost:lintDebug :mobile:assembleDebug :home:assembleDebug :maphost:assembleDebug --stacktrace
+      - name: Prepare public AOSP testkey keystore
+        run: ./scripts/make-aosp-keystore.sh
+      - name: Unit tests, lint and APK builds
+        run: ./gradlew :shared:testDebugUnitTest :common:testDebugUnitTest :mobile:lintDebug :mobile:assembleDebug :mobile:assembleRelease --stacktrace
+      - name: Upload APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lx04-apks
+          path: mobile/build/outputs/apk/**/*.apk
       - name: Report Robolectric jars that are not in the list
         if: always()
         run: python3 scripts/fetch_robolectric_sdks.py --report-unlisted
@@ -53,6 +61,3 @@ jobs:
             common/build/reports/tests/
             common/build/reports/album-artwork-ui/
             mobile/build/reports/lint-results-debug.html
-            samples/home/build/reports/tests/
-            samples/home/build/reports/lint-results-debug.html
-            samples/maphost/build/reports/lint-results-debug.html

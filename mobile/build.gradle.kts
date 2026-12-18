@@ -7,6 +7,21 @@ plugins {
 val localAuthenticationAssets = providers.environmentVariable("DIPLAY_AUTH_ASSETS_DIR")
     .orNull?.let { file(it).canonicalFile }
 
+// Release signing: prefer the private release keystore from env; otherwise fall
+// back to the local keystore generated from the public AOSP testkey by
+// scripts/make-aosp-keystore.sh (never commit the generated keystore).
+val aospKeystoreFile = rootProject.file("aosp-testkey.jks")
+val releaseStorePath: String? = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
+    ?.takeIf { it.isNotBlank() }
+    ?: aospKeystoreFile.takeIf { it.isFile }?.absolutePath
+val hasReleaseSigning: Boolean = releaseStorePath != null
+val signingStorePassword: String = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+    ?.takeIf { it.isNotBlank() } ?: "android"
+val signingKeyAlias: String = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
+    ?.takeIf { it.isNotBlank() } ?: "aosp-testkey"
+val signingKeyPassword: String = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
+    ?.takeIf { it.isNotBlank() } ?: "android"
+
 android {
     namespace = "com.shilapi.xcertplay"
     compileSdk {
@@ -19,6 +34,9 @@ android {
         targetSdk = 37
         versionCode = 41
         versionName = "0.2.22"
+        ndk {
+            abiFilters += listOf("armeabi-v7a")
+        }
 
     }
 
@@ -27,13 +45,10 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file(
-                providers.environmentVariable("ANDROID_KEYSTORE_PATH")
-                    .getOrElse("missing-release-keystore.jks"),
-            )
-            storePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").getOrElse("")
-            keyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").getOrElse("")
-            keyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").getOrElse("")
+            storeFile = rootProject.file(releaseStorePath ?: "missing-release-keystore.jks")
+            storePassword = signingStorePassword
+            keyAlias = signingKeyAlias
+            keyPassword = signingKeyPassword
         }
     }
 
@@ -41,10 +56,13 @@ android {
         debug {
             applicationIdSuffix = ".hudtest"
             versionNameSuffix = "-hud-test"
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         release {
             optimization {
-                enable = false
+                enable = true
             }
             signingConfig = signingConfigs.getByName("release")
         }

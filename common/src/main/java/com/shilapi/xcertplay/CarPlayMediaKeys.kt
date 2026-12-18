@@ -484,7 +484,7 @@ internal object CarPlayMediaKeys {
     }
 
     private val callback = CarPlayMediaCallback(
-        experimentalDiLink3Keys = { appContext?.let(BydOutputSettings::carPlayCallControls) == true },
+        experimentalDiLink3Keys = { false },
         longPressSeek = { appContext?.let(AirPlayPersistence::loadWheelLongPressSeek) == true },
         seek = ::seek,
         notUsed = ::notUsed,
@@ -497,7 +497,7 @@ internal object CarPlayMediaKeys {
      * unit hands it anyway is logged, so a report can tell it from a key the car kept (#610, #1257).
      */
     private val displayOnlyCallback = CarPlayMediaCallback(
-        experimentalDiLink3Keys = { appContext?.let(BydOutputSettings::carPlayCallControls) == true },
+        experimentalDiLink3Keys = { false },
         notUsed = ::notUsed,
         notUsedReleased = ::notUsedReleased,
     ) { _, source -> leftToCar(source) }

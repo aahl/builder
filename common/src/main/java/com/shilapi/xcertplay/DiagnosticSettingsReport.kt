@@ -1,7 +1,6 @@
 package com.shilapi.xcertplay
 
 import android.content.Context
-import com.shilapi.xcertplay.hud.BydCallPopupGuard
 import com.shilapi.xcertplay.hud.BydOutputSettings
 
 /**
@@ -24,8 +23,6 @@ internal object DiagnosticSettingsReport {
             "phone_audio_route=${BydOutputSettings.phoneAudioRoute(context)} " +
             "call_speakerphone=${AirPlayPersistence.loadCallSpeakerphone(context)} " +
             "call_media_output=${AirPlayPersistence.loadCallMediaOutput(context)} " +
-            "hide_byd_call_popup=${AirPlayPersistence.loadHideBydCallPopup(context)} " +
             "bt_suspend_during_carplay=${AirPlayPersistence.loadBtSuspendDuringCarplay(context)} " +
-            "bt_suspend_delay_s=${AirPlayPersistence.loadBtSuspendDelaySeconds(context)}; " +
-            "since app start: callPopupStatus=${BydCallPopupGuard.status}"
+            "bt_suspend_delay_s=${AirPlayPersistence.loadBtSuspendDelaySeconds(context)}"
 }

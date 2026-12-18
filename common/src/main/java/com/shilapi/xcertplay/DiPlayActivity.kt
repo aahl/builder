@@ -3539,6 +3539,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                     AirPlayPersistence.saveClusterMapEnabled(this, it)
                     render()
                 }
+                SetupGuide.Feature.DILINK4_ADB_CLUSTER -> Unit
                 SetupGuide.Feature.BYD_NAVIGATION -> if (BydOutputSettings.available(this)) {
                     toggle(card, getString(R.string.navigation_on_hud_and_instrument_cluster),
                         getString(R.string.show_phone_navigation_arrows_distance_and_street_names_on),

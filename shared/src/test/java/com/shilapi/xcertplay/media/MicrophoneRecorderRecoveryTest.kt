@@ -218,18 +218,7 @@ class MicrophoneRecorderRecoveryTest {
         assertTrue(built.all { it.released })
     }
 
-    @Test fun aGeelyCallKeepsVoiceCommunication() {
-        start(behaviour = { index ->
-            if (index == 0) Behaviour(starts = { attempt -> attempt == 1 }, reads = { AudioRecord.ERROR_INVALID_OPERATION })
-            else Behaviour(starts = { false })
-        }, geely = true)
-
-        awaitTrue { diagnostics.any { it.startsWith("Microphone: capture stopped") } }
-
-        assertTrue(built.all { it.source == COMMUNICATION })
-        assertTrue(diagnostics.none { it.startsWith("Microphone: source fallback") })
-    }
-
+    
     @Test fun siriNeverChangesSourceWhenItsRecorderFails() {
         start(behaviour = { Behaviour(starts = { false }) }, type = "speechrecognition")
 

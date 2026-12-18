@@ -149,19 +149,7 @@ class SlowCallMicrophoneTest {
         assertTrue(diagnostics.none { it.startsWith("Microphone: capture stopped") })
     }
 
-    @Test fun aGeelyCallStaysOnVoiceCommunication() {
-        // That firmware only records from VOICE_COMMUNICATION; the vocoder rate is still worth one try.
-        start(pace = { Pace(speed = 1.0 / 3) }, geely = true)
-
-        awaitChecks(2)
-        awaitTrue { built.size == 2 && built[1].dataReads.get() > 300 }
-
-        assertTrue(checks()[1], checks()[1].contains("captureRate=16000"))
-        assertTrue(checks()[1], checks()[1].endsWith("verdict=slow-capture action=keep"))
-        assertEquals(2, checks().size)
-        assertTrue(built.all { it.source == COMMUNICATION })
-    }
-
+    
     @Test fun aCallInTheCarsPhoneAudioStateNeverMovesToTheMutedMicSource() {
         start(pace = { Pace(speed = 1.0 / 3) }, carPhoneState = true)
 

@@ -104,12 +104,6 @@ data class AirPlayConfig(
      */
     val callAtCallRate: Boolean = false,
     /**
-     * Declares Fast Forward and Rewind in the media HID device, so a steering-wheel long press can seek
-     * ([CarPlayMediaButton.FAST_FORWARD], [CarPlayMediaButton.REWIND]). Off, the media descriptor is the one
-     * every earlier version sent. Experimental: whether the iPhone seeks on these usages is untested (#1190).
-     */
-    val mediaSeekKeys: Boolean = false,
-    /**
      * Declare uiAppearanceMode, uiAppearanceSetting, mapAppearanceMode and mapAppearanceSetting (all 0, automatic)
      * on every display in /info. A 2023 Tang (platform 21) needed them to follow the head unit's day/night theme
      * (#346). While they were declared, CarPlay on a 2024 Yuan Plus (iOS 18) did not follow setNightMode, and on a

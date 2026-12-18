@@ -40,7 +40,6 @@ internal object CarPlayRemoteKeys {
         KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND,
         KeyEvent.KEYCODE_HEADSETHOOK,
         CarPlayMediaButton.KEYCODE_BYD_AUTO_MEDIA_PLAY_PAUSE,
-        CarPlayMediaButton.KEYCODE_BYD_AUTO_MEDIA_PLAY_PAUSE_DILINK3,
         CarPlayMediaButton.KEYCODE_BYD_AUTO_MEDIA_VOICE,
         CarPlayMediaButton.KEYCODE_BYD_AUTO_MEDIA_VOICE_LONG,
         CarPlayMediaButton.KEYCODE_BYD_CARPLAY_VOICE,

@@ -1983,16 +1983,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 AirPlayPersistence.saveCallAtCallRate(this, it)
                 markReconnectNeeded()
             }
-            // Shown where the firmware knows DiLink 3's long-press keys (#1190); once on it stays reachable.
-            if (CarPlayMediaButton.longPressSeekKeys.available ||
-                AirPlayPersistence.loadWheelLongPressSeek(this)) {
-                toggle(card, getString(R.string.settings_wheel_long_press_seek),
-                    getString(R.string.settings_wheel_long_press_seek_description),
-                    AirPlayPersistence.loadWheelLongPressSeek(this)) {
-                    AirPlayPersistence.saveWheelLongPressSeek(this, it)
-                    markReconnectNeeded()
-                }
-            }
             // Geely's input service may reconnect during CarPlay and reads this preference live.
             // Wait for explicit consent before changing it or its key routing can diverge from the session.
             reconnectingToggle(card, getString(R.string.settings_car_bluetooth_audio), getString(R.string.settings_car_bluetooth_audio_description),
@@ -4627,8 +4617,6 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         appendLine("CarPlay setup: ${if (setupError == null) "ready" else "authentication unavailable"}")
         appendLine("Saved video preference (may differ from active session): ${if (AirPlayPersistence.loadHevcEnabled(appContext)) "HEVC" else "H.264"}; ${AirPlayPersistence.loadFps(appContext)} fps")
         appendLine("Media-key audio focus: ${if (AirPlayPersistence.loadDisableMediaKeyAudioFocus(appContext)) "disabled" else "enabled"}")
-        appendLine("Wheel long-press seek: ${if (AirPlayPersistence.loadWheelLongPressSeek(appContext)) "on" else "off"}; " +
-            "long-press keys ${CarPlayMediaButton.longPressSeekKeys.describe()}")
         appendLine("MTK decoder tuning preference: ${if (AirPlayPersistence.loadMtkDecoderTuning(appContext)) "enabled" else "disabled"}")
         appendLine("CarPlay size: ${AirPlayPersistence.loadWidthPhysicalMm(appContext).let { mm -> "${com.shilapi.xcertplay.airplay.CarPlaySize.exact(mm)?.label ?: "Custom"}, $mm mm" }}")
         appendLine("Saved resolution preference (may differ from active session): ${AirPlayPersistence.loadDisplayScalePercent(appContext)}%")

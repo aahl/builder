@@ -19,7 +19,6 @@ import android.util.Log
 import android.view.KeyEvent
 import androidx.core.graphics.drawable.toBitmap
 import com.shilapi.xcertplay.airplay.CarPlayMediaButton
-import com.shilapi.xcertplay.airplay.LongPressSeekKeys
 import com.shilapi.xcertplay.compat.AudioFocusRequestCompat
 import com.shilapi.xcertplay.host.R
 import com.shilapi.xcertplay.media.CarPlayNowPlaying
@@ -42,11 +41,6 @@ internal object CarPlayMediaKeys {
         PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val seekHold = MediaSeekHold(
-        schedule = { task, delayMillis -> mainHandler.postDelayed(task, delayMillis) },
-        cancel = mainHandler::removeCallbacks,
-        note = ::noteMediaKey,
-    )
     private val artworkQueue = NowPlayingArtworkQueue(
         worker = Executors.newSingleThreadExecutor { task ->
             Thread(task, "diplay-now-playing-artwork").apply { isDaemon = true }
@@ -450,30 +444,11 @@ internal object CarPlayMediaKeys {
         Log.i(TAG, "media key $source not used by CarPlay$timing")
     }
 
-    /**
-     * A wheel long press with the long-press seek setting on (#1190): Fast Forward or Rewind, held on the
-     * iPhone by [seekHold]. Main thread.
-     */
-    private fun seek(index: Int, source: String, event: KeyEvent) =
-        seekHold.onKey(index, source, event) { synchronized(this) { controller } }
-
     private fun noteMediaKey(message: String) {
         Log.i(TAG, message)
     }
 
-    /** A steering-wheel media key captured outside the Android key stream (Geely/Lynk). */
-    internal fun onExternalMediaKey(index: Int) = send(index, "geely-wheel")
-
-    /** The steering-wheel microphone key captured outside the Android key stream (Geely/Lynk). */
-    internal fun onExternalSiriKey(): Boolean {
-        val active = synchronized(this) { controller } ?: return false
-        return runCatching { active.requestSiri() }.getOrDefault(false)
-    }
-
     private val callback = CarPlayMediaCallback(
-        experimentalDiLink3Keys = { false },
-        longPressSeek = { appContext?.let(AirPlayPersistence::loadWheelLongPressSeek) == true },
-        seek = ::seek,
         notUsed = ::notUsed,
         notUsedReleased = ::notUsedReleased,
         send = ::send,
@@ -484,7 +459,6 @@ internal object CarPlayMediaKeys {
      * unit hands it anyway is logged, so a report can tell it from a key the car kept (#610, #1257).
      */
     private val displayOnlyCallback = CarPlayMediaCallback(
-        experimentalDiLink3Keys = { false },
         notUsed = ::notUsed,
         notUsedReleased = ::notUsedReleased,
     ) { _, source -> leftToCar(source) }
@@ -593,14 +567,8 @@ internal object CarPlayMediaKeys {
  * goes to [notUsedReleased] with when it came, so the report shows whether a car sends a long press at its
  * threshold or at the release (#1190).
  *
- * With [longPressSeek] on, DiLink 3's long-press next and previous keys ([seekKeys], matched by the name
- * KeyEvent.keyCodeToString gives their code) go to [seek] as Fast Forward and Rewind, press and release alike.
  */
 internal class CarPlayMediaCallback(
-    private val experimentalDiLink3Keys: () -> Boolean = { false },
-    private val longPressSeek: () -> Boolean = { false },
-    private val seekKeys: LongPressSeekKeys = CarPlayMediaButton.longPressSeekKeys,
-    private val seek: (index: Int, source: String, event: KeyEvent) -> Unit = { _, _, _ -> },
     private val notUsed: (source: String) -> Unit = {},
     private val notUsedReleased: (source: String, timing: String) -> Unit = { _, _ -> },
     private val uptime: () -> Long = SystemClock::uptimeMillis,
@@ -612,11 +580,7 @@ internal class CarPlayMediaCallback(
         @Suppress("DEPRECATION")
         val event = mediaButtonIntent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) ?: return false
         val press = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
-        seekKeys.seekFor(event.keyCode)?.takeIf { longPressSeek() }?.let { seekIndex ->
-            seek(seekIndex, KeyEvent.keyCodeToString(event.keyCode), event)
-            return true
-        }
-        val index = CarPlayMediaButton.forKeyCode(event.keyCode, experimentalDiLink3Keys())
+        val index = CarPlayMediaButton.forKeyCode(event.keyCode)
         if (index == null) {
             if (press) {
                 unusedTiming.pressed(event.keyCode, event)

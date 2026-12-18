@@ -761,13 +761,6 @@ object AirPlayPersistence {
      * DiLink 3's wheel long press seeks: Fast Forward and Rewind declared to the iPhone (#1190). Experimental;
      * the declaration applies at reconnect.
      */
-    fun loadWheelLongPressSeek(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_WHEEL_LONG_PRESS_SEEK, false)
-
-    fun saveWheelLongPressSeek(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_WHEEL_LONG_PRESS_SEEK, enabled).apply()
-    }
-
     /**
      * Declare automatic UI and map appearance on every display in /info. On by default, as every release since
      * 0.2.16 did for all cars (#346); a driver can turn it off where CarPlay does not follow the day/night mode

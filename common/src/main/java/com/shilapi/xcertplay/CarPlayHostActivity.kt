@@ -4432,7 +4432,6 @@ open class CarPlayHostActivity : ComponentActivity() {
             callAtCallRate = AirPlayPersistence.loadCallAtCallRate(this),
             declareAutomaticAppearance = AirPlayPersistence.loadDeclareAutomaticAppearance(this),
             disableAudioOutput = carBluetoothAudio,
-            mediaSeekKeys = AirPlayPersistence.loadWheelLongPressSeek(this),
         )
     }
 

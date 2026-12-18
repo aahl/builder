@@ -3,7 +3,6 @@ package com.shilapi.xcertplay
 import android.os.SystemClock
 import android.view.KeyEvent
 import com.shilapi.xcertplay.airplay.CarPlayMediaButton
-import com.shilapi.xcertplay.orchestration.CarPlayController
 import java.util.Locale
 
 /**
@@ -74,97 +73,5 @@ internal class KeyHoldTiming<K : Any>(private val now: () -> Long = SystemClock:
         }
 
         internal const val AT_ONCE_MILLIS = 50L
-    }
-}
-
-/**
- * Holds a CarPlay seek key for a wheel long press (#1190). DiLink 3 sends the long press as one key of its
- * own; 0.2.22 logged neither its repeats nor its release, so when the driver lets go is not known. The press
- * is held on the iPhone for [HOLD_MILLIS] and then released.
- *
- * It is released earlier when the key's own release arrives at least [MIN_RELEASE_MILLIS] after its press
- * arrived ([now], uptime): a long press sent as an instant down/up pair is not the driver letting go. The
- * gap is measured on arrival, not from the events' stamps, because BYD likely builds these events itself and
- * may leave the stamps at 0 or date the press from its start. A repeat of the held key restarts the timer,
- * so a car that repeats a held key seeks until its release. Main thread.
- */
-internal class MediaSeekHold(
-    private val schedule: (Runnable, Long) -> Unit,
-    private val cancel: (Runnable) -> Unit,
-    private val note: (String) -> Unit,
-    private val now: () -> Long = SystemClock::uptimeMillis,
-) {
-    private class Held(val index: Int, val source: String, val arrivedMillis: Long, val release: () -> Boolean)
-
-    private var held: Held? = null
-    private val timeout = Runnable { finish("after $HOLD_MILLIS ms") }
-
-    /**
-     * A long-press key's event with the long-press seek setting on: [index] is
-     * [CarPlayMediaButton.FAST_FORWARD] or [CarPlayMediaButton.REWIND], and [controller] the CarPlay connection.
-     */
-    fun onKey(index: Int, source: String, event: KeyEvent, controller: () -> CarPlayController?) {
-        when {
-            event.action == KeyEvent.ACTION_UP -> up(index, source)
-            event.action != KeyEvent.ACTION_DOWN -> Unit
-            event.repeatCount > 0 -> repeated(index)
-            else -> {
-                val active = controller()
-                when {
-                    active == null -> note("media key $source not sent: no CarPlay session")
-                    // The iPhone was told of the seek keys when this connection started.
-                    !active.mediaSeekKeysDeclared() ->
-                        note("media key $source not sent: long-press seek starts at the next connection")
-                    else -> down(index, source, active::holdMediaButton, active::releaseMediaButton)
-                }
-            }
-        }
-    }
-
-    /**
-     * The long-press key's first ACTION_DOWN: [hold] presses [index] on the iPhone, [release] lets go of it.
-     * A hold still running for another press ends first.
-     */
-    fun down(index: Int, source: String, hold: (Int) -> Boolean, release: () -> Boolean) {
-        if (held != null) finish("for a new press")
-        val sent = hold(index)
-        note("media key $source -> CarPlay $index held sent=$sent")
-        if (!sent) return
-        held = Held(index, source, now(), release)
-        restartTimer()
-    }
-
-    /** A repeat of the held key: the driver still holds it. */
-    fun repeated(index: Int) {
-        if (held?.index == index) restartTimer()
-    }
-
-    /** The long-press key's ACTION_UP. */
-    fun up(index: Int, source: String) {
-        val current = held?.takeIf { it.index == index } ?: return
-        val afterPress = now() - current.arrivedMillis
-        if (afterPress < MIN_RELEASE_MILLIS) {
-            note("media key $source released $afterPress ms after its press arrived; " +
-                "CarPlay $index stays held for $HOLD_MILLIS ms")
-            return
-        }
-        finish("at the key's release, $afterPress ms after its press arrived")
-    }
-
-    private fun restartTimer() {
-        cancel(timeout)
-        schedule(timeout, HOLD_MILLIS)
-    }
-
-    private fun finish(reason: String) {
-        val current = held ?: return
-        held = null
-        cancel(timeout)
-        note("media key ${current.source} -> CarPlay ${current.index} released $reason sent=${current.release()}")
-    }
-
-    companion object {
-        const val HOLD_MILLIS = 2_500L
-        const val MIN_RELEASE_MILLIS = 200L
     }
 }

@@ -676,4 +676,10 @@
     <string name="settings_wifi_direct_unavailable">Not available</string>
     <string name="settings_wifi_direct_unsupported_help">Choose Built-in car hotspot or Existing Wi-Fi / Same LAN in Connection setup, then retry.</string>
     <string name="wired_teardown_pending">USB cleanup is still running. Unplug the iPhone, wait, then tap %1$s.</string>
+
+    <string name="settings_startup_adb_section">Startup command</string>
+    <string name="settings_startup_adb_command">ADB shell command</string>
+    <string name="settings_startup_adb_command_unset">Not set</string>
+    <string name="settings_startup_adb_command_description">Runs this command once when DiPlay starts, through the local ADB shell. Leave empty to disable. Long-running processes must detach themselves.</string>
+
 </resources>

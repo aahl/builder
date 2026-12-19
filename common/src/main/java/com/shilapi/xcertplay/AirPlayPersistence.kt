@@ -106,6 +106,7 @@ object AirPlayPersistence {
     private const val KEY_FIT_SCREEN_SHAPE = "fit_screen_shape"
     private const val KEY_ADAPT_PIP_RESOLUTION = "adapt_pip_resolution"
     private const val KEY_AUTO_START_ON_BOOT = "auto_start_on_boot"
+    private const val KEY_STARTUP_ADB_COMMAND = "startup_adb_command"
     private const val KEY_LOCATION_REPORTING_ENABLED = "location_reporting_enabled"
     private const val KEY_EXTERNAL_CONTROLLER = "external_controller"
     private const val KEY_USB_CHARGING_CURRENT = "usb_charging_current"
@@ -522,6 +523,19 @@ object AirPlayPersistence {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_AUTO_START_ON_BOOT, enabled)
             .apply()
+    }
+
+    /** User command run once per DiPlay process start through the local ADB shell; blank disables it. */
+    fun loadStartupAdbCommand(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_STARTUP_ADB_COMMAND, "").orEmpty().trim()
+
+    fun saveStartupAdbCommand(context: Context, command: String) {
+        val trimmed = command.trim()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().apply {
+            if (trimmed.isEmpty()) remove(KEY_STARTUP_ADB_COMMAND)
+            else putString(KEY_STARTUP_ADB_COMMAND, trimmed)
+        }.apply()
     }
 
     /** Keys from a paired keyboard, remote or rotary controller drive CarPlay's knob alongside touch. */

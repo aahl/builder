@@ -635,4 +635,10 @@
     <string name="settings_wifi_direct_unavailable">不可用</string>
     <string name="settings_wifi_direct_unsupported_help">请在“连接设置”中选择“车载热点”或“现有 Wi-Fi / 同一局域网”，然后重试。</string>
     <string name="wired_teardown_pending">USB 清理仍在进行中。请断开 iPhone，稍候，然后点按“%1$s”。</string>
+
+    <string name="settings_startup_adb_section">启动命令</string>
+    <string name="settings_startup_adb_command">ADB shell 命令</string>
+    <string name="settings_startup_adb_command_unset">未设置</string>
+    <string name="settings_startup_adb_command_description">DiPlay 每次冷启动时通过本地 ADB shell 执行此命令，留空则关闭。需要常驻的进程请自行转入后台。</string>
+
 </resources>

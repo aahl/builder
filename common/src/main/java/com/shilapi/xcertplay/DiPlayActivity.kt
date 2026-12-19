@@ -1603,6 +1603,19 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         }
         content.addView(caution, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(SETTINGS_BLOCK_GAP_DP) })
         renderSections(content, SettingsInformationArchitecture.sectionsByCategory.getValue(SettingsCategory.ADVANCED))
+        section(content, getString(R.string.settings_startup_adb_section)) { card ->
+            val command = AirPlayPersistence.loadStartupAdbCommand(this)
+            val value = command.ifEmpty { getString(R.string.settings_startup_adb_command_unset) }
+            card.addView(button("${getString(R.string.settings_startup_adb_command)}$VALUE_SEPARATOR$value", false) {
+                textInput(getString(R.string.settings_startup_adb_command), command, secret = false) {
+                    AirPlayPersistence.saveStartupAdbCommand(this, it)
+                    render()
+                }
+            }, settingsButtonLayout())
+            card.addView(label(getString(R.string.settings_startup_adb_command_description), 14, MUTED).apply {
+                setPadding(dp(4), dp(12), dp(4), 0)
+            })
+        }
     }
 
     private fun renderSections(

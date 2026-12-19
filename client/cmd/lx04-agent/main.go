@@ -254,7 +254,7 @@ func main() {
 		maxTokens = 8192
 	}
 	answerer := &voiceanswer.Engine{Chat: client, Search: deepseekweb.NewClient(cfg.OpenAIKey), Model: cfg.Bot, Prompt: cfg.Prompt, MaxTokens: maxTokens}
-	answerer.Tools = loadMCPTools(cfg)
+	answerer.Tools = append(loadMCPTools(cfg), shellExecTool())
 	conv := newConvStore(cfg.ContextMode, cfg.ContextTurns, time.Duration(cfg.ContextTTLSec)*time.Second)
 	routing := devicevoice.Routing{
 		Mode:          cfg.Routing.Mode,

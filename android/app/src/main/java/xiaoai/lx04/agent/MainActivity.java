@@ -2,14 +2,19 @@ package xiaoai.lx04.agent;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-/** Shows the app's built-in configuration page and starts lx04-agent on launch. */
+/** Shows the configuration page hosted by [AgentService]. */
 public class MainActivity extends Activity {
-    private ConfigServer server;
+    private static final int MAX_LOAD_RETRIES = 10;
+    private static final long LOAD_RETRY_MS = 300L;
+
     private WebView webView;
+    private int loadRetries;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -20,32 +25,23 @@ public class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
-        webView.setWebViewClient(new WebViewClient());
-        try {
-            server = new ConfigServer(this);
-            int port = server.start();
-            webView.loadUrl("http://127.0.0.1:" + port + "/");
-        } catch (Exception error) {
-            webView.loadDataWithBaseURL(null,
-                    "<html><body style='font-family:sans-serif;padding:24px'><h3>无法启动本地配置页</h3><p>" +
-                            error.getMessage() + "</p><p>端口 9997 可能被占用。</p></body></html>",
-                    "text/html", "utf-8", null);
-        }
-        final android.content.Context app = getApplicationContext();
-        if (Prefs.autoStart(app)) {
-            new Thread(() -> {
-                try {
-                    AgentController.startAgent(app);
-                } catch (Exception ignored) {
-                    // The page shows the ADB state; boot/app start is best effort.
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                if (loadRetries++ < MAX_LOAD_RETRIES) {
+                    new Handler(Looper.getMainLooper()).postDelayed(
+                            () -> webView.loadUrl("http://127.0.0.1:" + ConfigServer.PORT + "/"),
+                            LOAD_RETRY_MS);
                 }
-            }, "lx04-start").start();
-        }
+            }
+        });
+        AgentService.ensureStarted(this);
+        loadRetries = 0;
+        webView.loadUrl("http://127.0.0.1:" + ConfigServer.PORT + "/");
     }
 
     @Override
     protected void onDestroy() {
-        if (server != null) server.stop();
         if (webView != null) {
             webView.destroy();
             webView = null;

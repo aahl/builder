@@ -25,6 +25,9 @@ jobs:
         with:
           packages: platform-tools platforms;android-37.0 build-tools;36.0.0
       - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare public AOSP testkey keystore
+        working-directory: ${{ github.workspace }}
+        run: ./scripts/make-aosp-keystore.sh
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
       - name: Upload APK

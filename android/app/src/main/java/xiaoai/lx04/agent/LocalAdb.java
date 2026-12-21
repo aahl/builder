@@ -114,7 +114,8 @@ final class LocalAdb implements Closeable {
         }
     }
 
-    synchronized void close() {
+    @Override
+    public synchronized void close() {
         closeQuietly();
     }
 

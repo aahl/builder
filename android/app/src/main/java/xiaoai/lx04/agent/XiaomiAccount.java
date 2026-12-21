@@ -71,8 +71,12 @@ final class XiaomiAccount {
         public void save(JSONObject tokens) throws IOException {
             if (tokens == null) {
                 AgentController.deleteFile(context, AgentController.TOKEN_PATH);
-            } else {
+                return;
+            }
+            try {
                 AgentController.writeFile(context, AgentController.TOKEN_PATH, tokens.toString(2) + "\n");
+            } catch (JSONException error) {
+                throw new IOException("无法编码登录状态");
             }
         }
     }

@@ -141,9 +141,12 @@ final class Elm327Client {
             String line = rawLine.replace(" ", "").replace("\t", "").toUpperCase(Locale.US);
             int colon = line.indexOf(':');
             if (colon >= 0) line = line.substring(colon + 1);
-            if (!line.startsWith(needle)) continue;
-            String hex = line.substring(needle.length());
-            if (hex.isEmpty() || !hex.matches("[0-9A-F]+")) continue;
+            int match = line.indexOf(needle);
+            if (match < 0) continue;
+            String rest = line.substring(match + needle.length());
+            int end = 0;
+            while (end < rest.length() && isHex(rest.charAt(end))) end++;
+            String hex = rest.substring(0, end);
             if ((hex.length() & 1) != 0) hex = hex.substring(0, hex.length() - 1);
             if (hex.isEmpty()) continue;
             byte[] out = new byte[hex.length() / 2];
@@ -157,6 +160,10 @@ final class Elm327Client {
             return out;
         }
         return null;
+    }
+
+    private static boolean isHex(char c) {
+        return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F');
     }
 
     void close() {

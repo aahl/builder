@@ -1,6 +1,7 @@
 package xiaoai.lx04.agent;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.AssetManager;
 
 import org.json.JSONArray;
@@ -33,6 +34,7 @@ final class ConfigServer {
         this.context = context.getApplicationContext();
         this.assets = context.getAssets();
         this.setupManager = new SetupManager(this.context);
+        ObdScanner.init(this.context);
     }
 
     synchronized int start() throws IOException {
@@ -124,15 +126,11 @@ final class ConfigServer {
 
     private void route(Socket socket, String method, String path, String body) throws Exception {
         if ("GET".equals(method) && ("/".equals(path) || "/index.html".equals(path))) {
-            byte[] page;
-            try (InputStream input = assets.open("index.html")) {
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                byte[] buffer = new byte[4096];
-                int read;
-                while ((read = input.read(buffer)) >= 0) out.write(buffer, 0, read);
-                page = out.toByteArray();
-            }
-            respond(socket, 200, "text/html; charset=utf-8", page);
+            serveAsset(socket, "index.html");
+            return;
+        }
+        if ("GET".equals(method) && ("/obd".equals(path) || "/obd.html".equals(path))) {
+            serveAsset(socket, "obd.html");
             return;
         }
         if ("GET".equals(method) && "/api/status".equals(path)) {
@@ -195,6 +193,71 @@ final class ConfigServer {
             }
             JSONObject out = new JSONObject();
             out.put("status", "otp_accepted");
+            writeJson(socket, 200, out);
+            return;
+        }
+        if ("GET".equals(method) && "/api/obd/config".equals(path)) {
+            writeJson(socket, 200, ObdConfig.load(context).publicJson());
+            return;
+        }
+        if ("POST".equals(method) && "/api/obd/config".equals(path)) {
+            writeJson(socket, 200, saveObdConfig(parseBody(body)));
+            return;
+        }
+        if ("GET".equals(method) && "/api/obd/status".equals(path)) {
+            writeJson(socket, 200, obdStatusJson());
+            return;
+        }
+        if ("POST".equals(method) && "/api/obd/scan".equals(path)) {
+            JSONObject out;
+            if (!ObdScanner.hasLocationPermission(context)) {
+                try {
+                    Intent request = new Intent(context, MainActivity.class);
+                    request.putExtra(MainActivity.EXTRA_REQUEST_LOCATION, true);
+                    request.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    context.startActivity(request);
+                } catch (Exception ignored) {
+                }
+                out = new JSONObject();
+                out.put("ok", false);
+                out.put("permission_required", true);
+                out.put("error", "需要定位权限，已在车机屏幕弹出授权请求，允许后重试扫描");
+            } else {
+                try {
+                    ObdScanner.startScan();
+                } catch (IllegalStateException error) {
+                    throw new IllegalArgumentException(error.getMessage());
+                }
+                out = ObdScanner.statusJson();
+                out.put("ok", true);
+            }
+            writeJson(socket, 200, out);
+            return;
+        }
+        if ("POST".equals(method) && "/api/obd/pair".equals(path)) {
+            JSONObject input = parseBody(body);
+            String mac = input.optString("mac", "").trim().toUpperCase(java.util.Locale.US);
+            String name = input.optString("name", "").trim();
+            validateMac(mac, false);
+            JSONObject out;
+            try {
+                out = ObdScanner.pair(mac, name);
+            } catch (IllegalStateException | IllegalArgumentException error) {
+                throw new IllegalArgumentException(error.getMessage());
+            }
+            ObdConfig current = ObdConfig.load(context);
+            ObdConfig next = new ObdConfig(current.enabled, mac, name, current.haUrl, current.slug,
+                    current.token, current.intervalSec);
+            ObdConfig.save(context, next);
+            ObdManager.restart(context);
+            out.put("ok", true);
+            writeJson(socket, 200, out);
+            return;
+        }
+        if ("POST".equals(method) && "/api/obd/reconnect".equals(path)) {
+            ObdManager.restart(context);
+            JSONObject out = new JSONObject();
+            out.put("ok", true);
             writeJson(socket, 200, out);
             return;
         }
@@ -385,6 +448,77 @@ final class ConfigServer {
                 AgentController.writeFile(context, AgentController.DNS_PATH, dns + "\n");
             }
         }
+    }
+
+    private JSONObject saveObdConfig(JSONObject input) throws JSONException {
+        ObdConfig current = ObdConfig.load(context);
+        boolean enabled = input.has("enabled") ? input.optBoolean("enabled", false) : current.enabled;
+        String mac = input.has("mac") ? input.optString("mac", "").trim().toUpperCase(java.util.Locale.US) : current.mac;
+        validateMac(mac, true);
+        String name = input.has("name") ? input.optString("name", "").trim() : current.name;
+        String haUrl = input.has("ha_url") ? input.optString("ha_url", "").trim() : current.haUrl;
+        while (haUrl.endsWith("/")) haUrl = haUrl.substring(0, haUrl.length() - 1);
+        if (haUrl.isEmpty()) haUrl = ObdConfig.DEFAULT_HA_URL;
+        if (!haUrl.startsWith("http://") && !haUrl.startsWith("https://")) {
+            throw new IllegalArgumentException("HA 地址必须以 http:// 或 https:// 开头");
+        }
+        String slug = input.has("slug") ? input.optString("slug", "").trim().toLowerCase(java.util.Locale.US) : current.slug;
+        if (slug.isEmpty()) slug = ObdConfig.DEFAULT_SLUG;
+        if (!slug.matches("[a-z0-9_-]+")) {
+            throw new IllegalArgumentException("车辆 slug 只能包含字母、数字、- 和 _");
+        }
+        int interval = input.has("interval_sec") ? input.optInt("interval_sec", ObdConfig.DEFAULT_INTERVAL_SEC) : current.intervalSec;
+        if (interval < 2 || interval > 600) {
+            throw new IllegalArgumentException("上传间隔必须在 2–600 秒之间");
+        }
+        String token = current.token;
+        if (input.has("token")) {
+            String supplied = input.optString("token", "").trim();
+            if (!supplied.isEmpty()) token = supplied;
+        }
+        if (input.optBoolean("clear_token", false)) token = "";
+        ObdConfig next = new ObdConfig(enabled, mac, name, haUrl, slug, token, interval);
+        ObdConfig.save(context, next);
+        ObdManager.restart(context);
+        JSONObject out = next.publicJson();
+        out.put("ok", true);
+        out.put("restarted", true);
+        return out;
+    }
+
+    private JSONObject obdStatusJson() throws JSONException {
+        ObdConfig cfg = ObdConfig.load(context);
+        JSONObject out = cfg.publicJson();
+        ObdManager.putStatus(context, out);
+        JSONObject scanner = ObdScanner.statusJson();
+        java.util.Iterator<String> keys = scanner.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            out.put(key, scanner.get(key));
+        }
+        return out;
+    }
+
+    private static void validateMac(String mac, boolean allowEmpty) {
+        if (mac.isEmpty()) {
+            if (allowEmpty) return;
+            throw new IllegalArgumentException("蓝牙 MAC 地址不能为空");
+        }
+        if (!mac.matches("(?i)^([0-9a-f]{2}:){5}[0-9a-f]{2}$")) {
+            throw new IllegalArgumentException("蓝牙 MAC 地址格式应为 AA:BB:CC:DD:EE:FF");
+        }
+    }
+
+    private void serveAsset(Socket socket, String name) throws IOException {
+        byte[] page;
+        try (InputStream input = assets.open(name)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int read;
+            while ((read = input.read(buffer)) >= 0) out.write(buffer, 0, read);
+            page = out.toByteArray();
+        }
+        respond(socket, 200, "text/html; charset=utf-8", page);
     }
 
     private JSONObject readConfig() throws IOException, JSONException {

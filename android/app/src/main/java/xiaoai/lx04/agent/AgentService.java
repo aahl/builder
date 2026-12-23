@@ -33,16 +33,19 @@ public class AgentService extends Service {
         super.onCreate();
         createChannel();
         startForeground(NOTIFICATION_ID, buildNotification());
+        ObdScanner.init(this);
         try {
             server = new ConfigServer(this);
             server.start();
         } catch (Exception error) {
             Log.w(TAG, "config server failed", error);
         }
+        ObdManager.start(this);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        ObdManager.start(this);
         if (Prefs.autoStart(this)) {
             final Context app = getApplicationContext();
             new Thread(() -> {
@@ -58,6 +61,7 @@ public class AgentService extends Service {
 
     @Override
     public void onDestroy() {
+        ObdManager.stop();
         if (server != null) {
             server.stop();
             server = null;

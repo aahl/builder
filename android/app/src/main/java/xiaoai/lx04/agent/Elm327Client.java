@@ -3,6 +3,7 @@ package xiaoai.lx04.agent;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
+import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -14,6 +15,7 @@ import java.util.UUID;
 
 /** Minimal ELM327 client over Bluetooth RFCOMM/SPP for the MOBD adapter. */
 final class Elm327Client {
+    private static final String TAG = "LX04Obd";
     private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
 
     private final String mac;
@@ -45,21 +47,33 @@ final class Elm327Client {
         }
         input = socket.getInputStream();
         output = socket.getOutputStream();
+        Log.i(TAG, "SPP connected " + mac);
     }
 
     void init() throws IOException {
-        String banner = command("ATZ", 3000);
+        String banner = command("ATZ", 5000);
         if (banner.trim().isEmpty()) throw new IOException("OBD 适配器无响应");
-        command("ATE0", 1000);
-        command("ATL0", 1000);
-        command("ATS0", 1000);
-        command("ATH0", 1000);
-        command("ATSP0", 1500);
+        sleep(500);
+        command("ATD", 1500);
+        sleep(150);
+        command("ATE0", 1500);
+        sleep(150);
+        command("ATL0", 1500);
+        sleep(150);
+        command("ATS0", 1500);
+        sleep(150);
+        command("ATH0", 1500);
+        sleep(150);
+        command("ATSP0", 2000);
+        sleep(200);
+        Log.i(TAG, "ELM init done");
     }
 
     byte[] query(String pid) throws IOException {
-        String response = command("01" + pid.toUpperCase(Locale.US), 1200);
-        return parseResponse(response, pid);
+        String response = command("01" + pid.toUpperCase(Locale.US), 5000);
+        byte[] data = parseResponse(response, pid);
+        if (data == null) Log.w(TAG, "no data for PID " + pid + ": " + preview(response));
+        return data;
     }
 
     private String command(String command, long timeoutMs) throws IOException {
@@ -70,7 +84,24 @@ final class Elm327Client {
         } catch (IOException error) {
             throw new IOException("发送 OBD 命令失败: " + error.getMessage());
         }
-        return readPrompt(timeoutMs).trim();
+        String response = readPrompt(timeoutMs).trim();
+        Log.i(TAG, "tx=" + command + " rx=" + preview(response));
+        return response;
+    }
+
+    private static void sleep(long millis) throws IOException {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new IOException("OBD 初始化被中断");
+        }
+    }
+
+    private static String preview(String text) {
+        if (text == null) return "";
+        String flat = text.replace('\r', '|').replace('\n', '|');
+        return flat.length() > 160 ? flat.substring(0, 160) + "..." : flat;
     }
 
     private String readPrompt(long timeoutMs) throws IOException {
@@ -99,7 +130,8 @@ final class Elm327Client {
                 throw new IOException("OBD 读取被中断");
             }
         }
-        return new String(buffer.toByteArray(), StandardCharsets.US_ASCII);
+        String partial = new String(buffer.toByteArray(), StandardCharsets.US_ASCII).trim();
+        throw new IOException("OBD 响应超时: " + preview(partial));
     }
 
     private static byte[] parseResponse(String response, String pid) {

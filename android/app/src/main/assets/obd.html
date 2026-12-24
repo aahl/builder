@@ -73,8 +73,11 @@
     </div>
   </div>
 
-  <button type="button" id="scanBtn" class="secondary">扫描附近蓝牙设备</button>
-  <p class="hint">首次扫描需要定位权限，车机屏幕会弹出授权提示；允许后再次点击扫描。扫描约 12 秒。</p>
+  <div class="actions">
+    <button type="button" id="scanBtn" class="secondary">扫描附近蓝牙设备</button>
+    <button type="button" id="openPairingBtn">打开系统蓝牙配对页面</button>
+  </div>
+  <p class="hint">首次扫描需要定位权限，车机屏幕会弹出授权提示；允许后再次点击扫描。扫描约 12 秒。“打开系统蓝牙配对页面”会在车机屏幕打开系统蓝牙设置，可与新设备配对。</p>
   <div id="scanStatus" class="status" style="display:none"></div>
   <div id="devices" class="devices" style="display:none"></div>
 </div>
@@ -320,6 +323,14 @@ async function refreshStatus() {
     show($('statusBar'), '读取状态失败：' + err.message, 'err');
   }
 }
+
+$('openPairingBtn').addEventListener('click', async () => {
+  try {
+    await api('/api/obd/open_pairing', {});
+  } catch (err) {
+    show($('scanStatus'), '打开配对页面失败：' + err.message, 'err');
+  }
+});
 
 $('scanBtn').addEventListener('click', async () => {
   const box = $('scanStatus');

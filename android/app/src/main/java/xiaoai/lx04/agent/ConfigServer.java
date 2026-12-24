@@ -2,6 +2,7 @@ package xiaoai.lx04.agent;
 
 import android.content.Context;
 import android.content.Intent;
+import android.provider.Settings;
 import android.content.res.AssetManager;
 
 import org.json.JSONArray;
@@ -261,6 +262,20 @@ final class ConfigServer {
             writeJson(socket, 200, out);
             return;
         }
+        if ("POST".equals(method) && "/api/obd/open_pairing".equals(path)) {
+            openSystemPage(Settings.ACTION_BLUETOOTH_SETTINGS, "蓝牙设置");
+            JSONObject out = new JSONObject();
+            out.put("ok", true);
+            writeJson(socket, 200, out);
+            return;
+        }
+        if ("POST".equals(method) && "/api/system/settings".equals(path)) {
+            openSystemPage(Settings.ACTION_SETTINGS, "系统设置");
+            JSONObject out = new JSONObject();
+            out.put("ok", true);
+            writeJson(socket, 200, out);
+            return;
+        }
         writeJson(socket, 404, errorJson("not found"));
     }
 
@@ -506,6 +521,16 @@ final class ConfigServer {
         }
         if (!mac.matches("(?i)^([0-9a-f]{2}:){5}[0-9a-f]{2}$")) {
             throw new IllegalArgumentException("蓝牙 MAC 地址格式应为 AA:BB:CC:DD:EE:FF");
+        }
+    }
+
+    private void openSystemPage(String action, String label) {
+        try {
+            Intent intent = new Intent(action);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+        } catch (Exception error) {
+            throw new IllegalArgumentException("无法打开" + label + "页面");
         }
     }
 

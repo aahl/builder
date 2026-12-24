@@ -45,6 +45,7 @@
     <button type="button" id="startBtn" class="secondary">启动 agent</button>
     <button type="button" id="restartBtn">重启 agent</button>
   </div>
+  <button type="button" id="openSettingsBtn" class="secondary" style="margin-top:10px">打开系统设置</button>
   <label class="check" style="margin-top:12px"><input type="checkbox" id="autoStart"> 开机自动启动 agent</label>
   <details>
     <summary>ADB 状态与公钥</summary>
@@ -464,6 +465,14 @@ $('otpBtn').addEventListener('click', async () => {
     pollSetupOnce();
   } catch (err) {
     show($('setupStatus'), '验证码提交失败：' + err.message, 'err');
+  }
+});
+
+$('openSettingsBtn').addEventListener('click', async () => {
+  try {
+    await api('/api/system/settings', {});
+  } catch (err) {
+    alert('打开系统设置失败：' + err.message);
   }
 });
 

@@ -18,6 +18,8 @@ public class AgentService extends Service {
     private static final String TAG = "LX04Agent";
 
     private ConfigServer server;
+    private volatile boolean startRetrying;
+    private volatile boolean destroyed;
 
     static void ensureStarted(Context context) {
         Intent intent = new Intent(context, AgentService.class);
@@ -46,21 +48,42 @@ public class AgentService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         ObdManager.start(this);
-        if (Prefs.autoStart(this)) {
-            final Context app = getApplicationContext();
-            new Thread(() -> {
-                try {
-                    AgentController.startAgent(app);
-                } catch (Exception error) {
-                    Log.w(TAG, "agent start failed", error);
-                }
-            }, "lx04-start").start();
-        }
+        if (Prefs.autoStart(this)) startAgentWithRetry();
         return START_STICKY;
+    }
+
+    /** adbd may not be ready yet right after boot; retry for a couple of minutes. */
+    private void startAgentWithRetry() {
+        if (startRetrying) return;
+        startRetrying = true;
+        final Context app = getApplicationContext();
+        new Thread(() -> {
+            try {
+                for (int attempt = 0; attempt < 60 && !destroyed; attempt++) {
+                    if (!Prefs.autoStart(app)) return;
+                    try {
+                        AgentController.startAgent(app);
+                        Log.i(TAG, "agent start requested");
+                        return;
+                    } catch (Exception error) {
+                        Log.w(TAG, "agent start failed (attempt " + (attempt + 1) + ")", error);
+                    }
+                    try {
+                        Thread.sleep(2000);
+                    } catch (InterruptedException error) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            } finally {
+                startRetrying = false;
+            }
+        }, "lx04-start").start();
     }
 
     @Override
     public void onDestroy() {
+        destroyed = true;
         ObdManager.stop();
         if (server != null) {
             server.stop();

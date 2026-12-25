@@ -248,7 +248,7 @@ final class ConfigServer {
             }
             ObdConfig current = ObdConfig.load(context);
             ObdConfig next = new ObdConfig(current.enabled, mac, name, current.haUrl, current.slug,
-                    current.token, current.intervalSec);
+                    current.token, current.intervalSec, current.startDelaySec);
             ObdConfig.save(context, next);
             ObdManager.restart(context);
             out.put("ok", true);
@@ -486,13 +486,17 @@ final class ConfigServer {
         if (interval < 2 || interval > 600) {
             throw new IllegalArgumentException("上传间隔必须在 2–600 秒之间");
         }
+        int startDelay = input.has("start_delay_sec") ? input.optInt("start_delay_sec", ObdConfig.DEFAULT_START_DELAY_SEC) : current.startDelaySec;
+        if (startDelay < 0 || startDelay > 600) {
+            throw new IllegalArgumentException("启动延迟必须在 0–600 秒之间");
+        }
         String token = current.token;
         if (input.has("token")) {
             String supplied = input.optString("token", "").trim();
             if (!supplied.isEmpty()) token = supplied;
         }
         if (input.optBoolean("clear_token", false)) token = "";
-        ObdConfig next = new ObdConfig(enabled, mac, name, haUrl, slug, token, interval);
+        ObdConfig next = new ObdConfig(enabled, mac, name, haUrl, slug, token, interval, startDelay);
         ObdConfig.save(context, next);
         ObdManager.restart(context);
         JSONObject out = next.publicJson();

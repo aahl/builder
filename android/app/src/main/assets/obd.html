@@ -95,10 +95,12 @@
         <input type="number" id="interval_sec" min="2" max="600" value="10">
       </div>
       <div>
-        <label>Bearer Token <span class="hint">可选，留空保持不变</span></label>
-        <input type="password" id="token" placeholder="未启用可留空">
+        <label>启动延迟（秒） <span class="hint">0–600，启用/重启后等待再连接</span></label>
+        <input type="number" id="start_delay_sec" min="0" max="600" value="0">
       </div>
     </div>
+    <label>Bearer Token <span class="hint">可选，留空保持不变</span></label>
+    <input type="password" id="token" placeholder="未启用可留空">
     <label class="check"><input type="checkbox" id="clear_token"> 清除已保存的 Bearer Token</label>
     <p class="hint">当前上传地址：<code id="endpoint"></code></p>
     <div class="actions">
@@ -167,6 +169,7 @@ async function loadConfig() {
     $('ha_url').value = c.ha_url || '';
     $('slug').value = c.slug || '';
     $('interval_sec').value = c.interval_sec || 10;
+    $('start_delay_sec').value = c.start_delay_sec || 0;
     $('token').value = '';
     $('token').placeholder = c.token_configured ? '已设置，留空保持不变' : '未设置（可选）';
     $('endpoint').textContent = c.endpoint || '';
@@ -358,6 +361,7 @@ $('cfgForm').addEventListener('submit', async e => {
     ha_url: $('ha_url').value.trim(),
     slug: $('slug').value.trim(),
     interval_sec: parseInt($('interval_sec').value, 10) || 10,
+    start_delay_sec: parseInt($('start_delay_sec').value, 10) || 0,
     token: $('token').value.trim(),
     clear_token: $('clear_token').checked
   };

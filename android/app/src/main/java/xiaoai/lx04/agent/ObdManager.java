@@ -141,6 +141,16 @@ final class ObdManager {
 
         @Override
         public void run() {
+            ObdConfig initial = ObdConfig.load(app);
+            if (!initial.enabled) {
+                active = false;
+                return;
+            }
+            if (initial.startDelaySec > 0) {
+                lastError = "延迟 " + initial.startDelaySec + " 秒后启动";
+                sleepActive(initial.startDelaySec * 1000L);
+                if (active) lastError = "";
+            }
             while (active) {
                 ObdConfig cfg = ObdConfig.load(app);
                 if (!cfg.enabled) {

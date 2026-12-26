@@ -43,6 +43,31 @@ public class AgentService extends Service {
             Log.w(TAG, "config server failed", error);
         }
         ObdManager.start(this);
+        runExtraStartCommand();
+    }
+
+    private void runExtraStartCommand() {
+        final String command = Prefs.getExtraStartCommand(this);
+        if (command.isEmpty()) return;
+        final Context app = getApplicationContext();
+        new Thread(() -> {
+            for (int attempt = 0; attempt < 60 && !destroyed; attempt++) {
+                try {
+                    String output = AgentController.runShellCommand(app, command);
+                    if (output.length() > 300) output = output.substring(0, 300) + "…";
+                    Log.i(TAG, "extra start command ok: " + output);
+                    return;
+                } catch (Exception error) {
+                    Log.w(TAG, "extra start command failed (attempt " + (attempt + 1) + ")", error);
+                }
+                try {
+                    Thread.sleep(2000);
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }, "lx04-extra-start").start();
     }
 
     @Override

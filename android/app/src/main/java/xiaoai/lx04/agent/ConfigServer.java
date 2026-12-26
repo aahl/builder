@@ -325,6 +325,7 @@ final class ConfigServer {
         out.put("serial_number", device.optString("serial_number", ""));
         out.put("mac", device.optString("mac", ""));
         out.put("dns", dns);
+        out.put("extra_start_command", Prefs.getExtraStartCommand(context));
         return out;
     }
 
@@ -368,6 +369,10 @@ final class ConfigServer {
     }
 
     private void writeConfigFiles(JSONObject input) throws Exception {
+        if (input.has("extra_start_command")
+                && input.optString("extra_start_command", "").trim().length() > 4096) {
+            throw new IllegalArgumentException("额外启动命令不能超过 4096 个字符");
+        }
         JSONObject cfg = readConfig();
         String account = input.has("account") ? input.optString("account", "").trim() : "";
         if (!account.isEmpty()) cfg.put("account", account);
@@ -462,6 +467,9 @@ final class ConfigServer {
                 validateDns(dns);
                 AgentController.writeFile(context, AgentController.DNS_PATH, dns + "\n");
             }
+        }
+        if (input.has("extra_start_command")) {
+            Prefs.setExtraStartCommand(context, input.optString("extra_start_command", "").trim());
         }
     }
 

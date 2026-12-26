@@ -78,6 +78,9 @@
     <label>DNS 服务器 <span class="hint">IP:端口，例如 192.168.1.1:53；留空恢复自动</span></label>
     <input type="text" id="dns" placeholder="192.168.1.1:53">
 
+    <label>额外启动命令（adb shell） <span class="hint">APK 启动后通过本机 adb shell 执行，最长 30 秒；留空不执行</span></label>
+    <input type="text" id="extra_start_command" placeholder="例如 sh /data/local/tmp/extra.sh">
+
     <label>DeepSeek API Key <span class="hint">留空保持不变</span></label>
     <input type="password" id="openai_key" placeholder="已设置，留空不变">
 
@@ -229,6 +232,7 @@ async function loadConfig() {
     $('serial_number').value = c.serial_number || '';
     $('mac').value = c.mac || '';
     $('dns').value = c.dns || '';
+    $('extra_start_command').value = c.extra_start_command || '';
     if (c.bot) $('bot').value = c.bot;
     if (c.openai_backend) $('openai_backend').value = c.openai_backend;
     $('prompt').value = c.prompt || '';
@@ -307,6 +311,7 @@ function collectBody() {
     serial_number: $('serial_number').value.trim(),
     mac: $('mac').value.trim(),
     dns: $('dns').value.trim(),
+    extra_start_command: $('extra_start_command').value.trim(),
     openai_key: $('openai_key').value,
     bot: $('bot').value.trim(),
     openai_backend: $('openai_backend').value.trim(),

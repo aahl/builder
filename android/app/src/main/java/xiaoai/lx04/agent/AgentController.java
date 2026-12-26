@@ -108,6 +108,12 @@ final class AgentController {
         checkStartOutput(shell(context, START_COMMAND, 10_000), "启动");
     }
 
+    static String runShellCommand(Context context, String command) throws IOException {
+        String output = shell(context, command, 30_000);
+        if (output == null) throw new IOException("ADB shell failed");
+        return output;
+    }
+
     static void restartAgent(Context context) throws IOException {
         checkStartOutput(shell(context, RESTART_COMMAND, 15_000), "重启");
     }

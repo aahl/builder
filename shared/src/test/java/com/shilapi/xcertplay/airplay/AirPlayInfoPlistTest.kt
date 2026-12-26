@@ -546,4 +546,52 @@ class AirPlayInfoPlistTest {
         assertEquals(0x70004154, telephony(on.forTransport(wireless = true))["audioInputFormats"])
         assertEquals(on.copy(callAtCallRate = false), on.forTransport(wireless = true))
     }
+    @Test
+    fun disabledAudioTypesAreRemovedFromTheOffer() {
+        val base = AirPlayConfig(
+            deviceName = "test", deviceId = "02:00:00:00:00:02", btMac = "02:00:00:00:00:02",
+            sourceVersion = "366.0", main = AirPlayDisplayConfig(widthPixels = 1280, heightPixels = 720),
+            microphone = true, mainBufferedAudio = true,
+        )
+        fun formats(config: AirPlayConfig): List<Map<*, *>> =
+            (AirPlayInfoPlist.build(config)["audioFormats"] as List<*>).map { it as Map<*, *> }
+
+        val all = formats(base).map { it["audioType"].toString().lowercase() }
+        for (type in AirPlayConfig.AUDIO_TYPES) assertTrue(type in all)
+        assertTrue(formats(base).any { it["type"] == 103 && it["audioType"] == "media" })
+
+        for (disabled in AirPlayConfig.AUDIO_TYPES) {
+            val config = base.copy(enabledAudioTypes = AirPlayConfig.AUDIO_TYPES.filter { it != disabled }.toSet())
+            val offer = formats(config)
+            assertFalse("$disabled should be absent", offer.any { it["audioType"].toString().lowercase() == disabled })
+            for (kept in AirPlayConfig.AUDIO_TYPES.filter { it != disabled }) {
+                assertTrue("$kept should remain when $disabled is off", offer.any { it["audioType"].toString().lowercase() == kept })
+            }
+            val latencies = (AirPlayInfoPlist.build(config)["audioLatencies"] as List<*>).map { it as Map<*, *> }
+            assertFalse(
+                "$disabled latency should be absent",
+                latencies.any { it["type"] != 102 && (it["audioType"] as? String)?.lowercase() == disabled },
+            )
+        }
+
+        val mediaOff = base.copy(enabledAudioTypes = AirPlayConfig.AUDIO_TYPES.filter { it != "media" }.toSet())
+        val mediaOffer = formats(mediaOff)
+        assertFalse(mediaOffer.any { it["type"] == 102 || it["type"] == 103 || it["audioType"] == "media" })
+        assertFalse(AirPlayInfoPlist.build(mediaOff).containsKey("mainBufferedInfo"))
+        assertFalse(mediaOff.bufferedAudioOutputEnabled)
+        assertTrue(mediaOff.allowsAudioType("compatibility"))
+        assertFalse(mediaOff.allowsAudioType("media"))
+
+        // All five off behaves like offering no CarPlay audio at all.
+        val none = base.copy(enabledAudioTypes = emptySet())
+        val noneInfo = AirPlayInfoPlist.build(none)
+        assertFalse(noneInfo.containsKey("audioFormats"))
+        assertFalse(noneInfo.containsKey("audioLatencies"))
+        assertEquals(AirPlayInfoPlist.build(base.copy(disableAudioOutput = true))["features"], noneInfo["features"])
+        assertFalse(none.audioOutputEnabled)
+        assertFalse(none.bufferedAudioOutputEnabled)
+        assertFalse(none.allowsAudioType("media"))
+        assertFalse(none.allowsAudioType("compatibility"))
+    }
+
 }

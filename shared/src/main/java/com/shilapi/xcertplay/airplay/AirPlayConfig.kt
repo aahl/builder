@@ -92,6 +92,12 @@ data class AirPlayConfig(
      */
     val mainBufferedAudio: Boolean = false,
     /**
+     * CarPlay /info audio types the iPhone may use (lowercase): media, telephony, default, alert,
+     * speechrecognition. All are offered by default; an excluded type is not advertised and its
+     * stream SETUP is declined.
+     */
+    val enabledAudioTypes: Set<String> = AUDIO_TYPES.toSet(),
+    /**
      * Over USB the iPhone sent navigation prompts as 8 kHz PCM, the lowest rate offered for the
      * default stream (#148, #341). When set, 8 and 16 kHz are not offered for default and alert audio.
      */
@@ -111,11 +117,26 @@ data class AirPlayConfig(
      * display entries carry no appearance fields, as in 0.2.15.
      */
     val declareAutomaticAppearance: Boolean = true,
-)
+) {
+    /** True when at least one audio type is offered and audio output is not disabled altogether. */
+    val audioOutputEnabled: Boolean
+        get() = !disableAudioOutput && enabledAudioTypes.isNotEmpty()
+
+    /** Whether an audio stream of this type may be set up; compatibility stays available with any audio. */
+    fun allowsAudioType(audioType: String): Boolean {
+        if (!audioOutputEnabled) return false
+        val normalized = audioType.lowercase()
+        return normalized == "compatibility" || normalized in enabledAudioTypes
+    }
+
+    companion object {
+        val AUDIO_TYPES: List<String> = listOf("media", "telephony", "default", "alert", "speechrecognition")
+    }
+}
 
 /** The offer, SETUP and controls must all honor the user's audio-output setting. */
 internal val AirPlayConfig.bufferedAudioOutputEnabled: Boolean
-    get() = mainBufferedAudio && !disableAudioOutput
+    get() = mainBufferedAudio && audioOutputEnabled && "media" in enabledAudioTypes
 
 /**
  * The offer for one session's transport. Calls at the call's own rate apply to wired sessions only: over

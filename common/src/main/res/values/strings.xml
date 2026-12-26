@@ -602,6 +602,16 @@
     <string name="settings_carplay_same_task">Keep CarPlay in the launcher card (experimental)</string>
     <string name="settings_carplay_same_task_description">For launchers that show DiPlay in a card or picture-in-picture window. CarPlay opens in DiPlay\'s own window, as in 0.2.11 and earlier, instead of a separate full-screen one. Applies the next time CarPlay opens, without disconnecting.</string>
     <string name="settings_hotspot_name_non_english">Names with Chinese or other non-English characters can leave CarPlay on “Getting CarPlay ready…”: some head units broadcast them in a form the iPhone doesn’t find. If that happens, rename the car hotspot with English letters and digits.</string>
+    <string name="settings_audio_type_media">Offer media audio (media)</string>
+    <string name="settings_audio_type_media_description">Lets the iPhone send music, video and other media sound through CarPlay. When off, the iPhone decides where phone media and CarPlay media apps play, often on the phone itself or its Bluetooth link. CarPlay music apps use this same type. Applies at the next connection.</string>
+    <string name="settings_audio_type_telephony">Offer call audio (telephony)</string>
+    <string name="settings_audio_type_telephony_description">Lets the iPhone send phone call audio through CarPlay. When off, calls do not use DiPlay for sound; the CarPlay call screen may remain while the iPhone picks another route. Applies at the next connection.</string>
+    <string name="settings_audio_type_default">Offer default and navigation audio (default)</string>
+    <string name="settings_audio_type_default_description">Audio type used for CarPlay navigation prompts, the alternate audio stream and undefined audio. When off, CarPlay prompts and alerts using this type may no longer play through DiPlay. Applies at the next connection.</string>
+    <string name="settings_audio_type_alert">Offer alert audio (alert)</string>
+    <string name="settings_audio_type_alert_description">Audio type used for CarPlay alerts, ringtones and timer sounds. When off, these prompts may no longer play through DiPlay. Applies at the next connection.</string>
+    <string name="settings_audio_type_speech_recognition">Offer Siri voice audio (speechRecognition)</string>
+    <string name="settings_audio_type_speech_recognition_description">Audio type used by Siri and speech recognition, including its microphone input. When off, Siri may stop speaking through DiPlay or using its microphone. Applies at the next connection.</string>
     <string name="settings_speech_without_low_rates">Clearer navigation voice over USB (experimental)</string>
     <string name="settings_speech_without_low_rates_description">Over USB the iPhone can send navigation prompts and Siri’s spoken replies as 8 kHz phone-quality audio. This stops offering 8 and 16 kHz for that audio so the iPhone picks a higher rate. If prompts go silent, turn it off. Applies at the next connection.</string>
     <string name="settings_call_at_call_rate">Calls at the call\'s own rate (experimental)</string>

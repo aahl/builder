@@ -3,6 +3,7 @@ package com.shilapi.xcertplay
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import com.shilapi.xcertplay.airplay.AirPlayConfig
 import com.shilapi.xcertplay.airplay.AirPlayDisplaySettings
 import com.shilapi.xcertplay.airplay.AirPlayPhysicalSizeBasis
 import com.shilapi.xcertplay.airplay.CarPlayDisplayScale
@@ -78,6 +79,18 @@ object AirPlayPersistence {
     private const val KEY_WHEEL_LONG_PRESS_SEEK = "wheel_long_press_seek"
     private const val KEY_DECLARE_AUTOMATIC_APPEARANCE = "declare_automatic_appearance"
     private const val KEY_CAR_BLUETOOTH_AUDIO = "car_bluetooth_audio"
+    private const val KEY_AUDIO_TYPE_MEDIA = "audio_type_media"
+    private const val KEY_AUDIO_TYPE_TELEPHONY = "audio_type_telephony"
+    private const val KEY_AUDIO_TYPE_DEFAULT = "audio_type_default"
+    private const val KEY_AUDIO_TYPE_ALERT = "audio_type_alert"
+    private const val KEY_AUDIO_TYPE_SPEECH_RECOGNITION = "audio_type_speech_recognition"
+    private val AUDIO_TYPE_KEYS = mapOf(
+        "media" to KEY_AUDIO_TYPE_MEDIA,
+        "telephony" to KEY_AUDIO_TYPE_TELEPHONY,
+        "default" to KEY_AUDIO_TYPE_DEFAULT,
+        "alert" to KEY_AUDIO_TYPE_ALERT,
+        "speechrecognition" to KEY_AUDIO_TYPE_SPEECH_RECOGNITION,
+    )
     /** Read by CarPlayController under the same name. */
     private const val KEY_CALL_ECHO_CANCELLATION = "call_echo_cancellation"
     private const val KEY_CALL_VOICE_FILTER = "call_voice_filter"
@@ -709,6 +722,20 @@ object AirPlayPersistence {
     fun saveCarBluetoothAudio(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_CAR_BLUETOOTH_AUDIO, enabled).apply()
     }
+
+    /** CarPlay /info audio types offered to the iPhone; all are on unless a driver turns one off. */
+    fun loadAudioTypeEnabled(context: Context, audioType: String): Boolean {
+        val key = AUDIO_TYPE_KEYS[audioType.lowercase()] ?: return true
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(key, true)
+    }
+
+    fun saveAudioTypeEnabled(context: Context, audioType: String, enabled: Boolean) {
+        val key = AUDIO_TYPE_KEYS[audioType.lowercase()] ?: return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(key, enabled).apply()
+    }
+
+    fun loadEnabledAudioTypes(context: Context): Set<String> =
+        AirPlayConfig.AUDIO_TYPES.filterTo(linkedSetOf()) { loadAudioTypeEnabled(context, it) }
 
     /** Drop the car's own Bluetooth music link to the session's iPhone while CarPlay runs (#1343); applies at reconnect. */
 

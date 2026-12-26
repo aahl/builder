@@ -721,15 +721,20 @@ class AirPlaySession(
                     }
                 }
                 STREAM_TYPE_MAIN_AUDIO, STREAM_TYPE_ALT_AUDIO, STREAM_TYPE_MAIN_HIGH_AUDIO -> {
-                    val streamResponse = media.onAudio(this, type, stream)
-                    debugLog(
-                        "airplay audio stream type=$type accepted=${streamResponse != null} " +
-                            "dataPort=${streamResponse?.get("dataPort") ?: "none"} " +
-                            "controlPort=${streamResponse?.get("controlPort") ?: "none"}",
-                    )
-                    if (streamResponse != null) {
-                        activeStreams.add(type)
-                        result.add(streamResponse)
+                    val audioType = stream["audioType"]?.toString()?.lowercase() ?: "default"
+                    if (!config.allowsAudioType(audioType)) {
+                        debugLog("airplay audio stream type=$type audioType=$audioType rejected: disabled")
+                    } else {
+                        val streamResponse = media.onAudio(this, type, stream)
+                        debugLog(
+                            "airplay audio stream type=$type accepted=${streamResponse != null} " +
+                                "dataPort=${streamResponse?.get("dataPort") ?: "none"} " +
+                                "controlPort=${streamResponse?.get("controlPort") ?: "none"}",
+                        )
+                        if (streamResponse != null) {
+                            activeStreams.add(type)
+                            result.add(streamResponse)
+                        }
                     }
                 }
                 STREAM_TYPE_MAIN_BUFFERED_AUDIO -> {

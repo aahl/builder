@@ -1976,6 +1976,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
                 AirPlayPersistence.saveCallAtCallRate(this, it)
                 markReconnectNeeded()
             }
+            audioTypeToggles(card)
             // Wait for explicit consent before changing this preference.
             reconnectingToggle(card, getString(R.string.settings_car_bluetooth_audio), getString(R.string.settings_car_bluetooth_audio_description),
                 AirPlayPersistence.loadCarBluetoothAudio(this)) {
@@ -3281,6 +3282,25 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
 
     private fun reconnectIfRunning() {
         if (CarPlayBackgroundSession.hasSession()) connect(AirPlayPersistence.loadWirelessEnabled(this))
+    }
+
+    /** Per-audio-type toggles for CarPlay's /info offer; a disabled type is not advertised or accepted. */
+    private fun audioTypeToggles(card: LinearLayout) {
+        val types = listOf(
+            Triple("media", R.string.settings_audio_type_media, R.string.settings_audio_type_media_description),
+            Triple("telephony", R.string.settings_audio_type_telephony, R.string.settings_audio_type_telephony_description),
+            Triple("default", R.string.settings_audio_type_default, R.string.settings_audio_type_default_description),
+            Triple("alert", R.string.settings_audio_type_alert, R.string.settings_audio_type_alert_description),
+            Triple("speechrecognition", R.string.settings_audio_type_speech_recognition,
+                R.string.settings_audio_type_speech_recognition_description),
+        )
+        for ((type, title, description) in types) {
+            toggle(card, getString(title), getString(description),
+                AirPlayPersistence.loadAudioTypeEnabled(this, type)) {
+                AirPlayPersistence.saveAudioTypeEnabled(this, type, it)
+                markReconnectNeeded()
+            }
+        }
     }
 
     // Saved without dropping CarPlay; the reconnect bar lets the driver choose when.

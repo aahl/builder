@@ -26,7 +26,7 @@ object AirPlayInfoPlist {
 
     /** Discovery and /info must describe the same receiver capabilities. */
     fun features(config: AirPlayConfig): Long =
-        if (config.disableAudioOutput) CARPLAY_FEATURES_NO_AUDIO else CARPLAY_FEATURES
+        if (!config.audioOutputEnabled) CARPLAY_FEATURES_NO_AUDIO else CARPLAY_FEATURES
 
     fun build(config: AirPlayConfig): Map<String, Any?> {
         val displays = arrayListOf<Any?>(
@@ -50,10 +50,10 @@ object AirPlayInfoPlist {
             "keepAliveSendStatsAsBody" to false,
             "modes" to modes(),
         )
-        if (!config.disableAudioOutput) {
-            info["audioLatencies"] = audioLatencies()
+        if (config.audioOutputEnabled) {
+            info["audioLatencies"] = audioLatencies(config.enabledAudioTypes)
             info["audioFormats"] = audioFormats(config.entertainmentSampleRate, config.microphone, config.mainBufferedAudio, config.microphoneOpus,
-                config.speechWithout8And16Khz, config.callAtCallRate)
+                config.speechWithout8And16Khz, config.callAtCallRate, config.enabledAudioTypes)
         }
         info["extendedFeatures"] = listOf("vocoderInfo", "enhancedRequestCarUI")
         info["displays"] = displays
@@ -99,7 +99,8 @@ object AirPlayInfoPlist {
         ),
     )
 
-    private fun audioLatencies(): List<Map<String, Any?>> {
+    private fun audioLatencies(enabledAudioTypes: Set<String>): List<Map<String, Any?>> {
+        val enabled = enabledAudioTypes.mapTo(mutableSetOf()) { it.lowercase() }
         fun base(type: Int, audioType: String? = null): Map<String, Any?> {
             val entry = linkedMapOf<String, Any?>(
                 "type" to type,
@@ -109,11 +110,20 @@ object AirPlayInfoPlist {
             if (audioType != null) entry["audioType"] = audioType
             return entry
         }
-        return listOf(
+        val all = listOf(
             base(100), base(100, "default"), base(100, "media"), base(100, "telephony"),
             base(100, "speechRecognition"), base(100, "alert"), base(101), base(101, "default"),
             base(102, "default"),
         )
+        return all.filter { entry ->
+            val audioType = entry["audioType"] as? String
+            when {
+                audioType == null -> true
+                // Type 102 is the high-rate media stream; keep its latency entry with media.
+                entry["type"] == 102 -> "media" in enabled
+                else -> audioType.lowercase() in enabled
+            }
+        }
     }
 
     private fun audioFormats(
@@ -123,6 +133,7 @@ object AirPlayInfoPlist {
         microphoneOpus: Boolean = true,
         speechWithout8And16Khz: Boolean = false,
         callAtCallRate: Boolean = false,
+        enabledAudioTypes: Set<String> = AirPlayConfig.AUDIO_TYPES.toSet(),
     ): List<Map<String, Any?>> {
         fun format(type: Int, audioType: String, outputFormats: Int, inputFormats: Int? = null): Map<String, Any?> {
             val entry = linkedMapOf<String, Any?>(
@@ -152,20 +163,23 @@ object AirPlayInfoPlist {
         // at the same rates; otherwise a 48 kHz microphone offer let it keep choosing 48 kHz.
         val telephonyInput = if (callAtCallRate && microphone) 0x154 else wirelessInput
 
-        return listOf(
-            format(100, "compatibility", pcm, pcmInput),
-            format(101, "compatibility", pcm),
-            format(100, "default", speech or opus, wirelessInput),
-            format(100, "alert", speech or opus),
-            format(100, "media", pcm),
-            format(100, "telephony", telephonyOutput, telephonyInput),
-            format(100, "speechRecognition", pcmMono or opus, wirelessInput),
-            format(101, "default", speech or opus),
-            format(102, "media", aacLc),
-        ) + if (mainBuffered) {
+        val enabled = enabledAudioTypes.mapTo(mutableSetOf()) { it.lowercase() }
+        val formats = arrayListOf<Map<String, Any?>>()
+        // Compatibility stays available with any audio so older negotiation paths keep working.
+        formats.add(format(100, "compatibility", pcm, pcmInput))
+        formats.add(format(101, "compatibility", pcm))
+        if ("default" in enabled) formats.add(format(100, "default", speech or opus, wirelessInput))
+        if ("alert" in enabled) formats.add(format(100, "alert", speech or opus))
+        if ("media" in enabled) formats.add(format(100, "media", pcm))
+        if ("telephony" in enabled) formats.add(format(100, "telephony", telephonyOutput, telephonyInput))
+        if ("speechrecognition" in enabled) formats.add(format(100, "speechRecognition", pcmMono or opus, wirelessInput))
+        if ("default" in enabled) formats.add(format(101, "default", speech or opus))
+        if ("media" in enabled) formats.add(format(102, "media", aacLc))
+        if (mainBuffered && "media" in enabled) {
             // The buffered music stream; the iPhone (iOS 27) opened it only with AAC-LC, not PCM or ALAC.
-            listOf(format(BufferedAudioStream.STREAM_TYPE, "media", aacLc))
-        } else emptyList()
+            formats.add(format(BufferedAudioStream.STREAM_TYPE, "media", aacLc))
+        }
+        return formats
     }
 
     /**

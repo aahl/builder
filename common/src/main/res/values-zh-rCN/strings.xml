@@ -561,6 +561,16 @@
     <string name="settings_carplay_same_task">在桌面卡片中保留 CarPlay（实验性）</string>
     <string name="settings_carplay_same_task_description">适用于在卡片或画中画窗口中显示 DiPlay 的桌面。CarPlay 会像 0.2.11 及更早版本一样在 DiPlay 自己的窗口中打开，不再单独全屏打开。下次打开 CarPlay 时生效，不会断开连接。</string>
     <string name="settings_hotspot_name_non_english">热点名称含中文或其他非英文字符时，部分车机广播的名称 iPhone 找不到，CarPlay 会停在「正在准备 CarPlay…」。如出现这种情况，请把车机热点改为英文字母和数字的名称。</string>
+    <string name="settings_audio_type_media">提供媒体音频（media）</string>
+    <string name="settings_audio_type_media_description">允许 iPhone 通过 CarPlay 发送音乐、视频等媒体声音。取消后 iPhone 会自行决定手机媒体和 CarPlay 音乐 App 的声音去向，通常会留在手机或它的蓝牙链路上；CarPlay 音乐 App 也使用这一类型。下次连接时生效。</string>
+    <string name="settings_audio_type_telephony">提供通话音频（telephony）</string>
+    <string name="settings_audio_type_telephony_description">允许 iPhone 通过 CarPlay 发送电话通话音频。取消后通话不再从 DiPlay 出声；CarPlay 的通话界面可能仍然显示，但 iPhone 会把声音改到其他路径。下次连接时生效。</string>
+    <string name="settings_audio_type_default">提供默认与导航音频（default）</string>
+    <string name="settings_audio_type_default_description">用于 CarPlay 导航播报、备用音频流和未指定类型声音的音频类型。取消后使用这一类型的 CarPlay 播报和提示可能不再从 DiPlay 播放。下次连接时生效。</string>
+    <string name="settings_audio_type_alert">提供提醒音频（alert）</string>
+    <string name="settings_audio_type_alert_description">用于 CarPlay 提醒、铃声和计时器提示音的音频类型。取消后这些提示可能不再从 DiPlay 播放。下次连接时生效。</string>
+    <string name="settings_audio_type_speech_recognition">提供 Siri 语音音频（speechRecognition）</string>
+    <string name="settings_audio_type_speech_recognition_description">用于 Siri 和语音识别（含其麦克风输入）的音频类型。取消后 Siri 可能不再通过 DiPlay 说话或使用其麦克风。下次连接时生效。</string>
     <string name="settings_speech_without_low_rates">USB 下更清晰的导航语音（实验性）</string>
     <string name="settings_speech_without_low_rates_description">USB 连接时，iPhone 可能以 8 kHz 电话音质发送导航播报和 Siri 的语音回答。开启后不再为这类声音提供 8 和 16 kHz，让 iPhone 选择更高的采样率。如果播报没有声音，请关闭。下次连接时生效。</string>
     <string name="settings_call_at_call_rate">通话使用其自身采样率（实验性）</string>

@@ -4428,6 +4428,7 @@ open class CarPlayHostActivity : ComponentActivity() {
             oemLabel = oemLabel,
             icons = listOf(loadAirPlayIcon()),
             mainBufferedAudio = AirPlayPersistence.loadMainBufferedAudio(this),
+            enabledAudioTypes = AirPlayPersistence.loadEnabledAudioTypes(this),
             speechWithout8And16Khz = AirPlayPersistence.loadSpeechWithout8And16Khz(this),
             callAtCallRate = AirPlayPersistence.loadCallAtCallRate(this),
             declareAutomaticAppearance = AirPlayPersistence.loadDeclareAutomaticAppearance(this),

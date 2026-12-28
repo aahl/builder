@@ -472,6 +472,7 @@ class DiPlayActivity : ComponentActivity(), AppAppearanceOwner {
         if (initialLaunch) {
             initialLaunch = false
             startCarHotspotOnLaunch()
+            connectOnLaunch()
         }
         askCoveredQuestionAgain()
     }

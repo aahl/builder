@@ -167,6 +167,7 @@ final class ObdManager {
                 try {
                     connection.connect();
                     connection.init();
+                    java.util.List<ObdPids.Pid> pids = ObdPids.detectSupported(connection);
                     connected = true;
                     lastError = "";
                     int index = 0;
@@ -178,7 +179,7 @@ final class ObdManager {
                             break;
                         }
                         if (!live.mac.equals(cfg.mac)) break;
-                        ObdPids.Pid pid = ObdPids.ALL.get(index % ObdPids.ALL.size());
+                        ObdPids.Pid pid = pids.get(index % pids.size());
                         index++;
                         byte[] data = connection.query(pid.id);
                         if (data != null) {

@@ -79,6 +79,15 @@ class ConfigStore(context: Context) {
         get() = prefs.getString(KEY_CAMERA_CACHE, null)
         set(value) = prefs.edit().putString(KEY_CAMERA_CACHE, value).apply()
 
+    /**
+     * Camera the TV opens as picture-in-picture on its own, e.g. the door
+     * monitor. Empty means no automatic window; the console still opens one
+     * by hand. The did is stable across boots, the room name is not.
+     */
+    var defaultCameraDid: String
+        get() = prefs.getString(KEY_DEFAULT_CAMERA, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_DEFAULT_CAMERA, value).apply()
+
     /** 4 digit pairing code shown on the TV. */
     val pairingCode: String
         get() = prefs.getString(KEY_CODE, null) ?: rotatePairingCode()
@@ -179,6 +188,7 @@ class ConfigStore(context: Context) {
         private const val KEY_NOISE_ENABLED = "noise_enabled"
         private const val KEY_KEEP_ADB = "keep_adb"
         private const val KEY_CAMERA_CACHE = "camera_cache"
+        private const val KEY_DEFAULT_CAMERA = "default_camera_did"
         private const val KEY_NOISE_PSK = "noise_psk"
         private const val PSK_BYTES = 32
         private const val KEY_COMMANDS_VERSION = "commands_version"

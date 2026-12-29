@@ -50,6 +50,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.routing
 import kotlinx.serialization.Serializable
+import kotlin.concurrent.thread
 import kotlinx.serialization.json.Json
 
 /**
@@ -83,6 +84,42 @@ class ConfigServer(
         engine = null
     }
 
+    /**
+     * Opens the default camera once the Xiaomi camera service is ready. At boot
+     * that service is published after us and its device cache may still be
+     * syncing, so retry a few times with growing delays. A window the user
+     * closes by hand stays closed until the next service start.
+     */
+    fun openDefaultCameraLater() {
+        if (store.defaultCameraDid.isBlank()) return
+        thread(name = "default-camera", isDaemon = true) {
+            for (delay in DEFAULT_CAMERA_DELAYS_MS) {
+                Thread.sleep(delay)
+                val did = store.defaultCameraDid
+                if (did.isBlank()) return@thread
+                val cameras = runCatching { camera.cameras() }.getOrDefault(emptyList())
+                if (cameras.none { it.did == did }) continue
+                runCatching { camera.startFloatWindow(did) }
+                // The window is created asynchronously; give it a moment.
+                val deadline = System.currentTimeMillis() + 2_000
+                while (System.currentTimeMillis() < deadline) {
+                    Thread.sleep(200)
+                    if (runCatching { camera.isFloatWindowVisible() }.getOrDefault(false)) {
+                        log("default camera opened: $did")
+                        return@thread
+                    }
+                }
+                camera.unbind()
+                log("default camera did not open yet: $did")
+            }
+        }
+    }
+
+    private fun log(message: String) {
+        android.util.Log.d("ConfigServer", message)
+    }
+
+    @Synchronized
     fun restartAsync() {
         Thread {
             Thread.sleep(400)
@@ -355,6 +392,17 @@ class ConfigServer(
                 if (!call.authorized()) return@get
                 call.respond(withContext(Dispatchers.IO) { pipState() })
             }
+            post("/api/pip/default") {
+                if (!call.authorized()) return@post
+                if (!call.ensureCsrf()) return@post
+                val did = runCatching { call.receive<PipRequest>().did }.getOrDefault("").trim()
+                if (did.isNotEmpty()) {
+                    store.defaultCameraDid = did
+                } else {
+                    store.defaultCameraDid = ""
+                }
+                call.respond(withContext(Dispatchers.IO) { pipState() })
+            }
             post("/api/pip/start") {
                 if (!call.authorized()) return@post
                 if (!call.ensureCsrf()) return@post
@@ -481,10 +529,11 @@ class ConfigServer(
             apiLevel = camera.apiLevel(),
             floating = floating,
             cameras = cameras.map { PipCamera(did = it.did, roomName = it.roomName) },
+            defaultDid = store.defaultCameraDid,
         )
     }.getOrElse { error ->
         camera.unbind()
-        PipState(available = false, error = error.message ?: error.javaClass.simpleName)
+        PipState(available = false, error = error.message ?: error.javaClass.simpleName, defaultDid = store.defaultCameraDid)
     }
 
     /** Whether the console switch is on, whether the grant exists, and what the TV says now. */
@@ -560,6 +609,9 @@ class ConfigServer(
         const val CSRF_HEADER = "X-Requested-With"
         private const val SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
         private const val SAMPLE_TEXT = "现在是晚上八点，请回答下面的问题。"
+
+        /** Backoff for the default-camera opener: the Xiaomi service starts late. */
+        private val DEFAULT_CAMERA_DELAYS_MS = longArrayOf(5_000, 15_000, 40_000, 90_000, 180_000)
     }
 }
 
@@ -658,6 +710,7 @@ data class PipState(
     val apiLevel: Int = 0,
     val floating: Boolean = false,
     val cameras: List<PipCamera> = emptyList(),
+    val defaultDid: String = "",
     val error: String? = null,
 )
 

@@ -71,6 +71,7 @@ class AgentService : Service() {
         createChannel()
         startForeground(NOTIFICATION_ID, buildNotification(localIpv4()))
         server.start()
+        server.openDefaultCameraLater()
         runCatching { esp.start() }
             .onFailure { Log.e(TAG, "esp server failed to start on ${store.espPort}", it) }
         study.start()

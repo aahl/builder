@@ -98,8 +98,11 @@
       <div class="sub" id="pipStatus" style="margin:0 0 10px">读取中…</div>
       <label for="pipCamera">摄像头</label>
       <select id="pipCamera"></select>
+      <div class="sub" id="pipDefault" style="margin:6px 0 0">默认摄像头：未设置</div>
       <div class="row">
         <button id="pipStart">打开画中画</button>
+        <button id="pipDefaultSet" class="ghost">设为默认</button>
+        <button id="pipDefaultClear" class="ghost">取消默认</button>
         <button id="pipClose" class="ghost">关闭</button>
         <button id="pipRefresh" class="ghost">刷新</button>
       </div>
@@ -297,11 +300,17 @@ function renderPip(info) {
       ? info.cameras.map((c) => `<option value="${escapeHtml(c.did)}">${escapeHtml(c.roomName || c.did)}</option>`).join("")
       : `<option value="">未发现摄像头</option>`;
     if (previous) select.value = previous;
+    if (info.defaultDid) select.value = info.defaultDid;
+    const current = info.cameras.find((c) => c.did === info.defaultDid);
+    $("pipDefault").textContent = info.defaultDid
+      ? `默认摄像头：${current ? (current.roomName || current.did) : info.defaultDid}`
+      : "默认摄像头：未设置";
     $("pipStatus").textContent =
       `已连接 · API ${info.apiLevel} · ${info.cameras.length} 个摄像头 · 画中画${info.floating ? "已打开" : "未打开"}` +
       (info.error ? ` · 上次操作失败：${info.error}` : "");
   } else {
     select.innerHTML = `<option value="">不可用</option>`;
+    $("pipDefault").textContent = "默认摄像头：未设置";
     $("pipStatus").textContent = "不可用：" + (info.error || "无法连接小米摄像头服务");
   }
 }
@@ -383,6 +392,26 @@ $("pipStart").onclick = async () => {
   try {
     renderPip(await api("/api/pip/start", { method: "POST", body: JSON.stringify({ did }) }));
     toast("已发送打开指令");
+  } catch (error) {
+    toast(error.message, true);
+  }
+};
+
+$("pipDefaultSet").onclick = async () => {
+  const did = $("pipCamera").value;
+  if (!did) return toast("没有可用的摄像头", true);
+  try {
+    renderPip(await api("/api/pip/default", { method: "POST", body: JSON.stringify({ did }) }));
+    toast("已设为默认摄像头");
+  } catch (error) {
+    toast(error.message, true);
+  }
+};
+
+$("pipDefaultClear").onclick = async () => {
+  try {
+    renderPip(await api("/api/pip/default", { method: "POST", body: JSON.stringify({ did: "" }) }));
+    toast("已取消默认摄像头");
   } catch (error) {
     toast(error.message, true);
   }

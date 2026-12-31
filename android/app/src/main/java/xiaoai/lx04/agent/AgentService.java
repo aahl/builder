@@ -17,9 +17,12 @@ public class AgentService extends Service {
     private static final int NOTIFICATION_ID = 1001;
     private static final String TAG = "LX04Agent";
 
+    private static final long WATCHDOG_INTERVAL_MS = 30_000;
+
     private ConfigServer server;
     private volatile boolean startRetrying;
     private volatile boolean destroyed;
+    private Thread watchdogThread;
 
     static void ensureStarted(Context context) {
         Intent intent = new Intent(context, AgentService.class);
@@ -44,6 +47,35 @@ public class AgentService extends Service {
         }
         ObdManager.start(this);
         runExtraStartCommand();
+        startWatchdog();
+    }
+
+    /** Periodic check so a stopped agent (or supervisor) is restarted even after the boot window. */
+    private void startWatchdog() {
+        if (watchdogThread != null) return;
+        watchdogThread = new Thread(() -> {
+            while (!destroyed) {
+                try {
+                    Thread.sleep(WATCHDOG_INTERVAL_MS);
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                if (destroyed || !Prefs.autoStart(this)) continue;
+                try {
+                    AgentController.Status status = AgentController.status(this);
+                    if ("READY".equals(status.adb) && status.agent.startsWith("running:")) continue;
+                    if ("READY".equals(status.adb) && status.agent.startsWith("disabled")) continue;
+                    Log.i(TAG, "watchdog: agent=" + status.agent + " adb=" + status.adb);
+                    AgentController.startAgent(this);
+                    Log.i(TAG, "watchdog: agent start requested");
+                } catch (Exception error) {
+                    Log.w(TAG, "watchdog: start failed", error);
+                }
+            }
+        }, "lx04-watchdog");
+        watchdogThread.setDaemon(true);
+        watchdogThread.start();
     }
 
     private void runExtraStartCommand() {
@@ -109,6 +141,10 @@ public class AgentService extends Service {
     @Override
     public void onDestroy() {
         destroyed = true;
+        if (watchdogThread != null) {
+            watchdogThread.interrupt();
+            watchdogThread = null;
+        }
         ObdManager.stop();
         if (server != null) {
             server.stop();
